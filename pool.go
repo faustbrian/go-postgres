@@ -159,7 +159,7 @@ func connect(ctx context.Context, input Config, factory poolFactory) (*Pool, err
 	}
 
 	if err := pool.Ping(ctx); err != nil {
-		backend.Close()
+		backend.Close() //nolint:nilaway // every poolFactory returns a non-nil backend when its error is nil, and the error was checked above.
 
 		return nil, &startupError{cause: err}
 	}

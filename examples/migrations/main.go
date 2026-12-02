@@ -53,7 +53,7 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("open migration pool: %w", err)
 	}
 	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		if err := pool.Shutdown(closeCtx); err != nil {
 			log.Printf("close migration pool: %v", err)

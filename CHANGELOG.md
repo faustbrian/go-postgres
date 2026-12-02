@@ -5,6 +5,11 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
+### Changed
+
+- Derive example shutdown contexts from the caller context for the Golib
+  lint floor. Behavior is unchanged.
+
 ## [3.2.1] - 2026-11-15
 
 ### Security
