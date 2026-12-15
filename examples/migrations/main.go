@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -78,19 +79,20 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("plan migrations: %w", err)
 	}
+	// slog attributes keep migration names and counts out of the message
+	// format; slog quotes any unexpected characters in values.
 	for _, step := range plan.Steps() {
-		log.Printf(
-			"planned action=%d version=%s name=%s",
-			step.Action(),
-			step.Migration().Version(),
-			step.Migration().Name(),
+		slog.Info("planned migration",
+			slog.Int("action", int(step.Action())),
+			slog.Uint64("version", uint64(step.Migration().Version())),
+			slog.String("name", step.Migration().Name()),
 		)
 	}
 	result, err := runner.Up(ctx)
 	if err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
-	log.Printf("completed migrations=%d", len(result.Records()))
+	slog.Info("completed migrations", slog.Int("count", len(result.Records())))
 
 	return nil
 }
