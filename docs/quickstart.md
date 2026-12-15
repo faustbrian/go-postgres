@@ -21,24 +21,27 @@ The package-level construction flow is:
 
 ```go
 pool, err := postgres.Connect(ctx, postgres.Config{
-	ResolveDSN:       postgres.ResolveNativeDSN, // explicit ambient pgx parsing; see the migration guide
-	StartupPolicy:    postgres.StartupPing,
-    DSN:             os.Getenv("DATABASE_URL"),
-    MaxConns:        20,
-    MinIdleConns:    2,
-    AcquireTimeout:  2 * time.Second,
-    PingTimeout:     time.Second,
-    ShutdownTimeout: 10 * time.Second,
-    SessionInit: func(ctx context.Context, conn *pgx.Conn) error {
-        _, err := conn.Exec(ctx, "SET statement_timeout = '5s'")
-        return err
-    },
+	ResolveDSN:      postgres.ResolveNativeDSN, // explicit ambient pgx parsing; see the migration guide
+	StartupPolicy:   postgres.StartupPing,
+	DSN:             os.Getenv("DATABASE_URL"),
+	MaxConns:        20,
+	MinIdleConns:    2,
+	AcquireTimeout:  2 * time.Second,
+	PingTimeout:     time.Second,
+	ShutdownTimeout: 10 * time.Second,
+	SessionInit: func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "SET statement_timeout = '5s'")
+		return err
+	},
 })
 if err != nil {
-    return err
+	return err
 }
 defer pool.Shutdown(context.Background())
 ```
+
+`postgres.NativeConfig(dsn)` returns the same `ResolveDSN` choice with every
+other field at its default, for a one-line start.
 
 `Connect` admits the DSN before explicit application resolution and constructs
 the native pool. The example explicitly requests a startup ping. The default

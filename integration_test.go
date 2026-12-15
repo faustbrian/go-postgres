@@ -1203,3 +1203,27 @@ func closePool(t *testing.T, pool *postgres.Pool) {
 		t.Errorf("Shutdown() error = %v", err)
 	}
 }
+
+func TestPoolSQLDBQueriesThroughNativePool(t *testing.T) {
+	ctx := context.Background()
+	config := postgres.NativeConfig(integrationDatabase.DSN())
+	config.MaxConns = 2
+	pool, err := postgres.Connect(ctx, config)
+	if err != nil {
+		t.Fatalf("Connect() error = %v", err)
+	}
+	database := pool.SQLDB()
+	var answer int
+	if err := database.QueryRowContext(ctx, `SELECT 41 + 1`).Scan(&answer); err != nil || answer != 42 {
+		t.Fatalf("QueryRowContext() = %d, %v", answer, err)
+	}
+	if stats := database.Stats(); stats.Idle != 0 {
+		t.Fatalf("database/sql idle connections = %d, want 0 (owned by the native pool)", stats.Idle)
+	}
+	if err := pool.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	if err := database.PingContext(ctx); err == nil {
+		t.Fatal("PingContext() after Shutdown error = nil")
+	}
+}

@@ -529,3 +529,47 @@ func (s *stubPoolBackend) Close() {
 		s.close()
 	}
 }
+
+func TestPoolSQLDBIsOwnedAndClosedByShutdown(t *testing.T) {
+	t.Parallel()
+
+	pool := newPool(nil, &stubPoolBackend{}, time.Second, time.Second, time.Second)
+	database := pool.SQLDB()
+	if database == nil || pool.SQLDB() != database {
+		t.Fatal("SQLDB() must return one stable handle")
+	}
+	if err := pool.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	if err := database.PingContext(context.Background()); err == nil || !strings.Contains(err.Error(), "database is closed") {
+		t.Fatalf("PingContext() after Shutdown error = %v, want closed database", err)
+	}
+}
+
+func TestPoolSQLDBAfterShutdownReturnsClosedHandle(t *testing.T) {
+	t.Parallel()
+
+	pool := newPool(nil, &stubPoolBackend{}, time.Second, time.Second, time.Second)
+	if err := pool.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	if err := pool.SQLDB().PingContext(context.Background()); err == nil || !strings.Contains(err.Error(), "database is closed") {
+		t.Fatalf("PingContext() error = %v, want closed database", err)
+	}
+}
+
+func TestNativeConfigSelectsNativeResolver(t *testing.T) {
+	t.Parallel()
+
+	config := NativeConfig("postgres://app@localhost/app")
+	if config.DSN != "postgres://app@localhost/app" || config.ResolveDSN == nil {
+		t.Fatalf("NativeConfig() = %+v", config)
+	}
+	prepared, err := PrepareConfig(context.Background(), config)
+	if err != nil {
+		t.Fatalf("PrepareConfig(NativeConfig) error = %v", err)
+	}
+	if prepared.ConnConfig.Database != "app" || prepared.MaxConns != 10 {
+		t.Fatalf("prepared = database %q, max conns %d", prepared.ConnConfig.Database, prepared.MaxConns)
+	}
+}
