@@ -41,11 +41,10 @@ connections for later native users; returning a connection from the
 pool for the migration job, as the example does, not on the application's
 serving pool.
 
-Use the executable [`migrations` example](../examples/migrations/), which still
-targets the published v1 API until it adopts v3 after publication, with its
-`database/sql` PostgreSQL adapter and the same secret source as the service.
-It constructs the owned `postgres` pool, exposes it through pgx's standard
-library bridge, and applies embedded migrations from a dedicated process.
+Use the executable [`migrations` example](../examples/migrations/) with the
+same secret source as the service. It constructs a dedicated small `postgres`
+pool, passes `pool.SQLDB()` to the go-migrations PostgreSQL backend, and
+applies embedded migrations from a dedicated process.
 Give the migration identity only the DDL permissions it needs. Application
 roles should normally have narrower DML permissions.
 

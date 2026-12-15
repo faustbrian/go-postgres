@@ -269,7 +269,7 @@
           "build_tags": []
         }
       ],
-      "purpose": "This executable combines `postgres`, pgx's `database/sql` bridge, and `migrations`. It plans and applies embedded migrations once as a dedicated deployment job:",
+      "purpose": "This executable combines `postgres` and `migrations`. It opens a dedicated two-connection pool, passes the pool-owned `pool.SQLDB()` handle to the migration backend, reads the embedded SQL with `migrations.NewEmbedSource`, and plans and applies the migrations once as a dedicated deployment job:",
       "lifecycle": "internal",
       "kind": "example",
       "releasable": false,
@@ -280,8 +280,8 @@
       "version": "unreleased",
       "tag_prefix": "examples/migrations/v",
       "owned_dependencies": [
-        "github.com/faustbrian/go-migrations/v2",
-        "github.com/faustbrian/go-postgres"
+        "github.com/faustbrian/go-migrations/v4",
+        "github.com/faustbrian/go-postgres/v3"
       ],
       "reverse_owned_dependencies": [],
       "external_runtime_dependencies": [

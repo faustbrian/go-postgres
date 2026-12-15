@@ -2,17 +2,18 @@
 
 [Documentation index](../../docs/README.md) · [Repository entry](../../README.md)
 
-This executable combines `postgres`, pgx's `database/sql` bridge, and
-`migrations`. It plans and applies embedded migrations once as a dedicated
-deployment job:
+This executable combines `postgres` and `migrations`. It opens a dedicated
+two-connection pool, passes the pool-owned `pool.SQLDB()` handle to the
+migration backend, reads the embedded SQL with `migrations.NewEmbedSource`,
+and plans and applies the migrations once as a dedicated deployment job:
 
 ```sh
 DATABASE_URL='postgres://app:secret@localhost/app' go run .
 ```
 
-The example is a nested module because it composes independently released
-`migrations/v2` and `postgres` modules. Both use Go 1.27.0 for validation.
-The embedded migration source uses the v2 bounded filesystem contract. Build
+The example is a nested module because it composes the independently
+released `go-migrations/v4` (v4.1.0 or later) with `go-postgres/v3`
+(v3.3.0 or later). Both use Go 1.27.0 for validation. Build
 deployment images with an explicit output path such as
 `go build -o /app/migrate .`.
 
