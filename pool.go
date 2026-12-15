@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 var (
@@ -68,6 +70,8 @@ type Pool struct {
 	closeOnce       sync.Once
 	closeDone       chan struct{}
 	closed          atomic.Bool
+	sqlMu           sync.Mutex
+	sqlDB           *sql.DB
 }
 
 // Stats is a detached value snapshot of native pgxpool statistics.
@@ -188,6 +192,41 @@ func newPool(
 		shutdownTimeout: shutdownTimeout,
 		observer:        observer,
 		closeDone:       make(chan struct{}),
+	}
+}
+
+// SQLDB returns a database/sql handle over the native pool for libraries that
+// take a *sql.DB, such as a migration runner. The pool owns it: every call
+// returns the same handle, callers must not close it, and Shutdown closes it
+// before closing the native pool. The handle keeps no idle connections of its
+// own, so it borrows and returns native pool connections per use. Those are
+// the same connections native users receive: session state a caller changes
+// through the handle, such as SET, SET ROLE or a RESET that drops SessionInit
+// values, persists to later native users of that connection, and closing a
+// handle-level connection only returns it to the pool. Give DDL or
+// session-changing work, such as migrations, a dedicated small pool. Like Raw,
+// it bypasses wrapper acquisition bounds, shutdown admission and observations.
+// After Shutdown begins it returns a closed handle whose operations fail with
+// the database/sql closed-database error. Shutdown waits in the background for
+// queries already running through the handle, like sql.DB.Close.
+func (p *Pool) SQLDB() *sql.DB {
+	p.sqlMu.Lock()
+	defer p.sqlMu.Unlock()
+	if p.sqlDB == nil {
+		p.sqlDB = stdlib.OpenDBFromPool(p.raw)
+		if p.closed.Load() {
+			_ = p.sqlDB.Close()
+		}
+	}
+
+	return p.sqlDB
+}
+
+func (p *Pool) closeSQLDB() {
+	p.sqlMu.Lock()
+	defer p.sqlMu.Unlock()
+	if p.sqlDB != nil {
+		_ = p.sqlDB.Close()
 	}
 }
 
@@ -327,6 +366,7 @@ func (p *Pool) Shutdown(ctx context.Context) error {
 	// Only the cleanup goroutine closes closeDone; caller deadlines never own it.
 	p.closeOnce.Do(func() {
 		go func() {
+			p.closeSQLDB()
 			p.backend.Close()
 			close(p.closeDone)
 		}()

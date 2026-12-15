@@ -5,6 +5,18 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
+### Added
+
+- `(*Pool).SQLDB()` returns a `database/sql` handle over the native pool,
+  owned by the pool and closed by `Shutdown`, so libraries that take a
+  `*sql.DB`, such as a migration runner, need no hand-written bridge.
+- `NativeConfig(dsn)` returns a `Config` that resolves the DSN with
+  `ResolveNativeDSN` and keeps every other default.
+- A "Reading rows into structs" guide covering `pgx.CollectRows`,
+  `pgx.RowToStructByName` and `pgx.ErrNoRows`, plus runnable
+  `ExampleClassify` and `ExampleRunTransaction`. The README and quickstart
+  code blocks are gofmt-formatted.
+
 ### Changed
 
 - Derive example shutdown contexts from the caller context for the Golib

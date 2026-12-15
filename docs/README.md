@@ -11,6 +11,7 @@
 - [sqlc example](../examples/sqlc/main.go)
 - [Migration-job example](../examples/migrations/README.md)
 - [Pool construction and lifecycle](pool-and-lifecycle.md)
+- [Reading rows into structs](reading-rows.md)
 - [Transactions and savepoints](transactions.md)
 - [SQLSTATE and error classification](errors.md)
 
@@ -61,6 +62,7 @@
 - [Performance](performance.md) — `docs/performance.md`
 - [Pool construction and lifecycle](pool-and-lifecycle.md) — `docs/pool-and-lifecycle.md`
 - [Quickstart](quickstart.md) — `docs/quickstart.md`
+- [Reading rows into structs](reading-rows.md) — `docs/reading-rows.md`
 - [Release process](releasing.md) — `docs/releasing.md`
 - [Repository standards](repository-standards.md) — `docs/repository-standards.md`
 - [Security and threat model](security.md) — `docs/security.md`

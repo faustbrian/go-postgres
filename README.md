@@ -52,32 +52,34 @@ The core construction and transaction flow is:
 
 ```go
 ctx := context.Background()
-pool, err := postgres.Connect(ctx, postgres.Config{
-	ResolveDSN:       postgres.ResolveNativeDSN, // explicit ambient pgx parsing; see the migration guide
-	StartupPolicy:    postgres.StartupPing, // opt into startup connectivity
-    DSN:             os.Getenv("DATABASE_URL"),
-    MaxConns:        20,
-    AcquireTimeout:  2 * time.Second,
-    PingTimeout:     time.Second,
-    ShutdownTimeout: 10 * time.Second,
-})
+config := postgres.NativeConfig(os.Getenv("DATABASE_URL")) // explicit pgx DSN parsing; see the migration guide
+config.StartupPolicy = postgres.StartupPing                // opt into startup connectivity
+config.MaxConns = 20
+config.AcquireTimeout = 2 * time.Second
+pool, err := postgres.Connect(ctx, config)
 if err != nil {
-    return err
+	return err
 }
 defer pool.Shutdown(context.Background())
 
 err = postgres.RunTransaction(ctx, pool.Raw(), postgres.TransactionOptions{
-    TxOptions: pgx.TxOptions{IsoLevel: pgx.Serializable},
+	TxOptions: pgx.TxOptions{IsoLevel: pgx.Serializable},
 }, func(ctx context.Context, tx pgx.Tx) error {
-    _, err := tx.Exec(ctx, "INSERT INTO jobs (name) VALUES ($1)", "reindex")
-    return err
+	_, err := tx.Exec(ctx, "INSERT INTO jobs (name) VALUES ($1)", "reindex")
+	return err
 })
 ```
+
+`NativeConfig` sets `ResolveDSN` to `ResolveNativeDSN` and leaves every other
+field at its default; set fields on the result to tune it.
 
 `Connect` defaults to lazy startup without proactive minimum connections.
 This example explicitly requests a bounded ping. `Pool.Raw()` returns the exact
 `*pgxpool.Pool`, so generated `sqlc` code and all native pgx operations remain
-available.
+available. [Reading rows into structs](docs/reading-rows.md) shows
+`pgx.CollectRows` with `pgx.RowToStructByName` and how to detect no rows, and
+`pool.SQLDB()` gives libraries that take a `*sql.DB`, such as a migration
+runner, a handle owned by the pool.
 
 ## Safe defaults
 

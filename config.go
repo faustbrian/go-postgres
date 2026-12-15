@@ -122,6 +122,15 @@ type Config struct {
 	Configure func(context.Context, *PoolConfig) error
 }
 
+// NativeConfig returns a Config for dsn that resolves it with
+// ResolveNativeDSN, pgx's native parser, and leaves every other field at its
+// documented default. Choosing it is the explicit choice of ambient credential
+// acquisition described on ResolveNativeDSN; set fields on the result to tune
+// limits, startup or TLS.
+func NativeConfig(dsn string) Config {
+	return Config{DSN: dsn, ResolveDSN: ResolveNativeDSN}
+}
+
 // ConfigError reports a field without echoing credentials. Resolver causes are
 // withheld; trusted Configure causes remain inspectable.
 type ConfigError struct {
