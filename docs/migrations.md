@@ -7,8 +7,9 @@ have different locking, permissions, rollout, and failure semantics from
 ordinary application traffic and should be executed as an explicit deployment
 step or Kubernetes Job.
 
-A migration job needs no adapter: `pool.SQLDB()` returns a `*sql.DB` owned by
-the pool, and go-migrations' `NewEmbedSource` reads embedded SQL files.
+A migration job needs no adapter: `pool.SQLDB()` (go-postgres v3.3.0 and
+later) returns a `*sql.DB` owned by the pool, and `NewEmbedSource`
+(go-migrations v4.1.0 and later) reads embedded SQL files.
 
 ```go
 //go:embed migrations/*.sql
@@ -32,7 +33,13 @@ func migrate(ctx context.Context, pool *postgres.Pool) error {
 }
 ```
 
-Do not close the handle; `pool.Shutdown` closes it.
+Do not close the handle; `pool.Shutdown` closes it. `SQLDB` shares the pool's
+connections, so session state a migration changes (for example `SET`,
+`SET ROLE`, or a `RESET` that drops `SessionInit` values) stays on those
+connections for later native users; returning a connection from the
+`*sql.DB` only releases it to the pool. Run migrations on a dedicated small
+pool for the migration job, as the example does, not on the application's
+serving pool.
 
 Use the executable [`migrations` example](../examples/migrations/), which still
 targets the published v1 API until it adopts v3 after publication, with its

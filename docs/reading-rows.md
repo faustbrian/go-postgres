@@ -25,8 +25,9 @@ func listUsers(ctx context.Context, pool *postgres.Pool) ([]User, error) {
 
 `pgx.CollectRows` reads every row, closes `rows` and returns the first scan or
 query error. `pgx.RowToStructByName` matches each column to the field whose
-`db` tag or name equals it, ignoring case, and fails when a column has no field
-or a field has no column. Use `pgx.RowToStructByNameLax` to allow fields
+`db` tag equals it; a field without a tag matches by name, ignoring case and
+underscores, so `CreatedAt` also matches `created_at`. A `db:"-"` tag skips a
+field. It fails when a column has no field or a field has no column. Use `pgx.RowToStructByNameLax` to allow fields
 without a column, `pgx.RowToAddrOfStructByName` for `[]*User`, and
 `pgx.RowTo[int64]` for a single column. Select explicit columns rather than
 `*` so a schema change cannot break the mapping.

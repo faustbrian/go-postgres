@@ -99,5 +99,15 @@ terminal result. Stop accepting work, cancel
 workers, wait for handlers, then shut down the pool. Returning borrowed
 connections is mandatory.
 
+## database/sql handle
+
+`pool.SQLDB()` returns one `*sql.DB` over the native pool for libraries that
+take `database/sql`, such as a migration runner. The pool owns it: do not close
+it. `Shutdown` closes the handle before closing the native pool; a handle
+requested after `Shutdown` starts is already closed. The handle keeps no idle
+connections of its own and uses the same connections as native callers, so
+session state it changes persists to them. Use a dedicated small pool for
+session-changing work such as migrations.
+
 Choose the next guide in the [documentation index](README.md)
 or return to the [repository entry](../README.md) for installation and ownership.

@@ -199,8 +199,13 @@ func newPool(
 // take a *sql.DB, such as a migration runner. The pool owns it: every call
 // returns the same handle, callers must not close it, and Shutdown closes it
 // before closing the native pool. The handle keeps no idle connections of its
-// own, so it borrows and returns native pool connections per use. Like Raw, it
-// bypasses wrapper acquisition bounds, shutdown admission and observations.
+// own, so it borrows and returns native pool connections per use. Those are
+// the same connections native users receive: session state a caller changes
+// through the handle, such as SET, SET ROLE or a RESET that drops SessionInit
+// values, persists to later native users of that connection, and closing a
+// handle-level connection only returns it to the pool. Give DDL or
+// session-changing work, such as migrations, a dedicated small pool. Like Raw,
+// it bypasses wrapper acquisition bounds, shutdown admission and observations.
 // After Shutdown begins it returns a closed handle whose operations fail with
 // the database/sql closed-database error. Shutdown waits in the background for
 // queries already running through the handle, like sql.DB.Close.
