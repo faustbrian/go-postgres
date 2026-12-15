@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	migrations "github.com/faustbrian/go-migrations/v2"
+	migrations "github.com/faustbrian/go-migrations/v4"
 )
 
 func TestEmbeddedMigrationSourceLoadsCanonicalHistory(t *testing.T) {
-	source, err := migrations.NewFSSource(embeddedSourceFileSystem{files: migrationFiles}, "schema")
+	source, err := migrations.NewEmbedSource(migrationFiles, "schema")
 	if err != nil {
-		t.Fatalf("NewFSSource() error = %v", err)
+		t.Fatalf("NewEmbedSource() error = %v", err)
 	}
 
 	loaded, err := source.Load(context.Background())

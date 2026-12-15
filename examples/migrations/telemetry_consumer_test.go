@@ -5,14 +5,14 @@ import (
 	"testing"
 	"time"
 
-	postgres "github.com/faustbrian/go-postgres"
-	postgresotel "github.com/faustbrian/go-postgres/adapters/otel"
+	"github.com/faustbrian/go-postgres/v3"
+	postgresotel "github.com/faustbrian/go-postgres/v3/adapters/otel"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
 )
 
-// This consumer uses the published PostgreSQL dependency, not the root source.
+// This consumer exercises the PostgreSQL telemetry adapter from the example module.
 func TestPublishedTelemetrySDKConsumer(t *testing.T) {
 	reader := metric.NewManualReader()
 	provider := metric.NewMeterProvider(metric.WithReader(reader), metric.WithResource(resource.Empty()))
@@ -42,8 +42,8 @@ func TestPublishedTelemetrySDKConsumer(t *testing.T) {
 	}
 	points := 0
 	for _, scope := range collected.ScopeMetrics {
-		if scope.Scope.Name != "github.com/faustbrian/go-postgres/adapters/otel" {
-			t.Fatal("published instrumentation scope changed")
+		if scope.Scope.Name != "github.com/faustbrian/go-postgres/v3/adapters/otel" {
+			t.Fatal("v3 instrumentation scope changed")
 		}
 		for _, instrument := range scope.Metrics {
 			if instrument.Name == "db.client.connection.count" {

@@ -1,7 +1,7 @@
-// Command migrations applies embedded schema changes as a deployment job using
-// an independently versioned, published-v1 postgres dependency, not this root
-// module. DATABASE_URL and a reachable database are required; the application
-// owns migration locking, native SQL bridging and pool cleanup.
+// Command migrations applies embedded schema changes as a deployment job on a
+// dedicated small pool. DATABASE_URL and a reachable database are required.
+// The pool owns the database/sql handle the runner uses, and go-migrations
+// reads the embedded SQL files; the application owns pool cleanup.
 package main
 
 import (
@@ -9,18 +9,15 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	migrations "github.com/faustbrian/go-migrations/v2"
-	migrationpostgres "github.com/faustbrian/go-migrations/v2/postgres"
-	postgres "github.com/faustbrian/go-postgres"
-	"github.com/jackc/pgx/v5/stdlib"
+	migrations "github.com/faustbrian/go-migrations/v4"
+	migrationpostgres "github.com/faustbrian/go-migrations/v4/postgres"
+	"github.com/faustbrian/go-postgres/v3"
 )
 
 //go:embed schema/*.sql
@@ -43,12 +40,13 @@ func run(ctx context.Context) error {
 	if dsn == "" {
 		return errors.New("DATABASE_URL is required")
 	}
-	pool, err := postgres.Connect(ctx, postgres.Config{
-		DSN:             dsn,
-		MaxConns:        2,
-		AcquireTimeout:  30 * time.Second,
-		ShutdownTimeout: 30 * time.Second,
-	})
+	// A dedicated small pool keeps migration session state (SET, SET ROLE)
+	// away from the application's serving pool.
+	config := postgres.NativeConfig(dsn)
+	config.MaxConns = 2
+	config.AcquireTimeout = 30 * time.Second
+	config.ShutdownTimeout = 30 * time.Second
+	pool, err := postgres.Connect(ctx, config)
 	if err != nil {
 		return fmt.Errorf("open migration pool: %w", err)
 	}
@@ -60,14 +58,12 @@ func run(ctx context.Context) error {
 		}
 	}()
 
-	database := stdlib.OpenDBFromPool(pool.Raw())
-	defer func() { _ = database.Close() }()
-	source, err := migrations.NewFSSource(embeddedSourceFileSystem{files: migrationFiles}, "schema")
+	source, err := migrations.NewEmbedSource(migrationFiles, "schema")
 	if err != nil {
 		return fmt.Errorf("create migration source: %w", err)
 	}
 	backend, err := migrationpostgres.New(
-		database,
+		pool.SQLDB(),
 		migrationpostgres.WithLockTimeout(30*time.Second),
 		migrationpostgres.WithStatementTimeout(5*time.Minute),
 	)
@@ -97,66 +93,4 @@ func run(ctx context.Context) error {
 	log.Printf("completed migrations=%d", len(result.Records()))
 
 	return nil
-}
-
-// embeddedSourceFileSystem admits entry counts and aggregate names before
-// conversion, and reads at most maxBytes+1 to distinguish overflow from EOF.
-type embeddedSourceFileSystem struct {
-	files embed.FS
-}
-
-func (filesystem embeddedSourceFileSystem) ReadDir(
-	ctx context.Context,
-	root string,
-	limits migrations.SourceDirectoryLimits,
-) ([]migrations.SourceEntry, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	entries, err := fs.ReadDir(filesystem.files, root)
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) > limits.MaxEntries {
-		return nil, migrations.ErrSourceLimit
-	}
-	converted := make([]migrations.SourceEntry, 0, len(entries))
-	totalNameBytes := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if len(name) > limits.MaxNameBytes || len(name) > limits.MaxTotalNameBytes-totalNameBytes {
-			return nil, migrations.ErrSourceLimit
-		}
-		totalNameBytes += len(name)
-		converted = append(converted, migrations.SourceEntry{Name: name, Directory: entry.IsDir()})
-	}
-
-	return converted, ctx.Err()
-}
-
-func (filesystem embeddedSourceFileSystem) ReadFile(
-	ctx context.Context,
-	name string,
-	maxBytes int,
-) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if maxBytes < 0 {
-		return nil, migrations.ErrInvalidEncoding
-	}
-	file, err := filesystem.files.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	contents, err := io.ReadAll(io.LimitReader(file, int64(maxBytes)+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(contents) > maxBytes {
-		return nil, migrations.ErrInvalidEncoding
-	}
-
-	return contents, ctx.Err()
 }
