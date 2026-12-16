@@ -1,0 +1,12 @@
+{
+  "schema_version": 2,
+  "entries": [
+    {
+      "rule_id": "exit-after-defer",
+      "path": "main.go",
+      "message_key": "exit-after-defer",
+      "source_fingerprint": "396a682128610b325b844e7357a5efe119c65002a9ded721a3da472824951da2",
+      "count": 1
+    }
+  ]
+}

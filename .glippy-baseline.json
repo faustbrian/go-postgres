@@ -1,0 +1,47 @@
+{
+  "schema_version": 2,
+  "entries": [
+    {
+      "rule_id": "nil-flow",
+      "path": "config_admission_test.go",
+      "message_key": "nil-method-call",
+      "source_fingerprint": "01a61b2158d248330e0d80e8d1f5b8aaaf18e9a6fa13dec2bcffcab6553562f8",
+      "count": 1
+    },
+    {
+      "rule_id": "nil-flow",
+      "path": "config_admission_test.go",
+      "message_key": "nil-method-call",
+      "source_fingerprint": "3b255f6d7a53a36ce20a0380ca4284756d16abd4bb11998fc18064bf81407abf",
+      "count": 1
+    },
+    {
+      "rule_id": "nil-flow",
+      "path": "config_admission_test.go",
+      "message_key": "nil-method-call",
+      "source_fingerprint": "563b2fc9c68ffafaf0aa262472626ef0dc780a71702ddc753f18beb71540987e",
+      "count": 1
+    },
+    {
+      "rule_id": "exit-after-defer",
+      "path": "examples/service/main.go",
+      "message_key": "exit-after-defer",
+      "source_fingerprint": "d3302dd88cdf06ed3159ec542dba3e1b16ed4ffec4fc65780c66fc50c76736ea",
+      "count": 1
+    },
+    {
+      "rule_id": "exit-after-defer",
+      "path": "examples/worker/main.go",
+      "message_key": "exit-after-defer",
+      "source_fingerprint": "d3302dd88cdf06ed3159ec542dba3e1b16ed4ffec4fc65780c66fc50c76736ea",
+      "count": 1
+    },
+    {
+      "rule_id": "resource-not-closed",
+      "path": "pool_test.go",
+      "message_key": "resource-not-closed",
+      "source_fingerprint": "0bb11b190cdcdc4c48aae9fd4505e66b823669477faf416c1140b241b08346f1",
+      "count": 1
+    }
+  ]
+}
