@@ -23,11 +23,53 @@
       "count": 1
     },
     {
+      "rule_id": "context/no-background",
+      "path": "examples/service/main.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "55f8d7b59799085fb05a85b0e4cab8f2c92fabde83009292d70baf7f4a9dda04",
+      "count": 2
+    },
+    {
+      "rule_id": "context/no-background",
+      "path": "examples/service/main.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "c9b85ed82518fbf8f5f444f87b212ba9898e1b3ac1202f9c9a9f88feaa673343",
+      "count": 1
+    },
+    {
       "rule_id": "exit-after-defer",
       "path": "examples/service/main.go",
       "message_key": "exit-after-defer",
       "source_fingerprint": "d3302dd88cdf06ed3159ec542dba3e1b16ed4ffec4fc65780c66fc50c76736ea",
       "count": 1
+    },
+    {
+      "rule_id": "lifecycle/no-process-control",
+      "path": "examples/service/main.go",
+      "message_key": "noprocesscontrol",
+      "source_fingerprint": "d3302dd88cdf06ed3159ec542dba3e1b16ed4ffec4fc65780c66fc50c76736ea",
+      "count": 1
+    },
+    {
+      "rule_id": "context/no-background",
+      "path": "examples/sqlc/main.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "55f8d7b59799085fb05a85b0e4cab8f2c92fabde83009292d70baf7f4a9dda04",
+      "count": 2
+    },
+    {
+      "rule_id": "lifecycle/no-process-control",
+      "path": "examples/sqlc/main.go",
+      "message_key": "noprocesscontrol",
+      "source_fingerprint": "4c06d2005161b75f8a11aad4dae42c2b3b10f0022e63f8adcf6bc70d78f54d95",
+      "count": 2
+    },
+    {
+      "rule_id": "context/no-background",
+      "path": "examples/worker/main.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "55f8d7b59799085fb05a85b0e4cab8f2c92fabde83009292d70baf7f4a9dda04",
+      "count": 2
     },
     {
       "rule_id": "exit-after-defer",
@@ -37,10 +79,73 @@
       "count": 1
     },
     {
+      "rule_id": "lifecycle/no-process-control",
+      "path": "examples/worker/main.go",
+      "message_key": "noprocesscontrol",
+      "source_fingerprint": "d3302dd88cdf06ed3159ec542dba3e1b16ed4ffec4fc65780c66fc50c76736ea",
+      "count": 1
+    },
+    {
       "rule_id": "resource-not-closed",
       "path": "pool_test.go",
       "message_key": "resource-not-closed",
       "source_fingerprint": "0bb11b190cdcdc4c48aae9fd4505e66b823669477faf416c1140b241b08346f1",
+      "count": 1
+    },
+    {
+      "rule_id": "context/no-background",
+      "path": "postgrestest/database.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "8fb3b233405d822f64afe7f4b3366624a17861b91220842e3aca6ae209142cb1",
+      "count": 1
+    },
+    {
+      "rule_id": "lifecycle/no-process-control",
+      "path": "postgrestest/database.go",
+      "message_key": "noprocesscontrol",
+      "source_fingerprint": "f0f33f4ffe783bbbac06a2a1e9ed6b48ab152f3eafcf67f9f9875e9159a76458",
+      "count": 1
+    },
+    {
+      "rule_id": "context/no-background",
+      "path": "postgrestest/transaction.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "8447f5ef6e948712e9a5e9aa25df2fd4b01798e4361ee6d687f4cb5644cee14b",
+      "count": 1
+    },
+    {
+      "rule_id": "lifecycle/no-process-control",
+      "path": "postgrestest/transaction.go",
+      "message_key": "noprocesscontrol",
+      "source_fingerprint": "2d8baae6e6fdf3f6f3f59d1a4d310722ea4a541cc7b4a4163433d3bdfcb6f5f3",
+      "count": 1
+    },
+    {
+      "rule_id": "context/no-background",
+      "path": "transaction.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "6dae94166f51dee461c3cc1598259a3a11de14389a35b033d1e1e0fe895282c5",
+      "count": 1
+    },
+    {
+      "rule_id": "lifecycle/no-process-control",
+      "path": "transaction.go",
+      "message_key": "noprocesscontrol",
+      "source_fingerprint": "8d0f5418fe0302c62b2e7b5056c19a8f11a90e38587dd0d7f2e5d622644158a9",
+      "count": 1
+    },
+    {
+      "rule_id": "lifecycle/no-process-control",
+      "path": "transaction.go",
+      "message_key": "noprocesscontrol",
+      "source_fingerprint": "932aed1009c27d101fe3db27d8af08af87e6d4eed6dac08e60f3bb86294052f0",
+      "count": 1
+    },
+    {
+      "rule_id": "lifecycle/no-process-control",
+      "path": "transaction.go",
+      "message_key": "noprocesscontrol",
+      "source_fingerprint": "c5a53d2ff8cad3a599175e384aac61d3c80bb65b77da3367a463096fec752eb2",
       "count": 1
     }
   ]

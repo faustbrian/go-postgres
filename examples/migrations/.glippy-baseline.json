@@ -2,9 +2,30 @@
   "schema_version": 2,
   "entries": [
     {
+      "rule_id": "context/no-background",
+      "path": "main.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "55f8d7b59799085fb05a85b0e4cab8f2c92fabde83009292d70baf7f4a9dda04",
+      "count": 1
+    },
+    {
+      "rule_id": "context/no-background",
+      "path": "main.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "62229d8af980a23d00e5ac71a2a2771047e0f4adbc92b0e74f8c96aee54506fc",
+      "count": 1
+    },
+    {
       "rule_id": "exit-after-defer",
       "path": "main.go",
       "message_key": "exit-after-defer",
+      "source_fingerprint": "396a682128610b325b844e7357a5efe119c65002a9ded721a3da472824951da2",
+      "count": 1
+    },
+    {
+      "rule_id": "lifecycle/no-process-control",
+      "path": "main.go",
+      "message_key": "noprocesscontrol",
       "source_fingerprint": "396a682128610b325b844e7357a5efe119c65002a9ded721a3da472824951da2",
       "count": 1
     }
