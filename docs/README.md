@@ -1,6 +1,6 @@
 # Documentation
 
-[Repository entry](../README.md) · [Versioned ecosystem](https://github.com/faustbrian/go-library-tools/blob/v1.4.0/docs/ecosystem/README.md)
+[Repository entry](../README.md)
 
 ## Getting started
 
@@ -41,11 +41,6 @@
 - [Support and GitHub Discussions](../SUPPORT.md)
 - [Private security reporting](../SECURITY.md)
 - [License](../LICENSE)
-
-## Ecosystem
-
-- [Versioned Golib ecosystem index](https://github.com/faustbrian/go-library-tools/blob/v1.4.0/docs/ecosystem/README.md)
-- [Persistence and durability family](https://github.com/faustbrian/go-library-tools/blob/v1.4.0/docs/ecosystem/design-language.md#package-families-and-selection)
 
 ## Complete documentation map
 

@@ -17,7 +17,7 @@ entry, compatibility documentation, matrix update, real integration run, and
 review of SQLSTATE/session behavior.
 
 Changing pgx minor versions requires reviewing release notes and public
-interfaces, then running `make check` and every PostgreSQL major job. The
+interfaces, then running `scripts/check.sh` and every PostgreSQL major job. The
 module exposes native pgx types, so upstream additions are available directly;
 upstream removals or behavioral changes may still require a major release here.
 pgx 5.11 adds `Rows.TypeMap() *pgtype.Map`; callers implementing the native Rows
