@@ -13,8 +13,7 @@ GOWORK=off go test -tags integration ./... -run '^$' -bench . -benchmem -benchti
 
 Run this explicit real-PostgreSQL benchmark selection in the disposable-cache
 session described by [contributor verification](../CONTRIBUTING.md#verification).
-The original full benchmark operation remains available through `make check-full`;
-ordinary or scheduled bounded CI does not automatically produce benchmark proof.
+CI does not run benchmarks, so it does not produce benchmark proof.
 
 Results are environment-specific evidence, not service-level objectives. The
 wrapper overhead benchmark uses a deterministic backend to isolate package

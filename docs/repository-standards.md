@@ -2,13 +2,9 @@
 
 [Documentation index](README.md) · [Repository entry](../README.md)
 
-- `make inventory`, `make cohesion`, `make repository-check`, `make check`, and
-  `make ci` are the maintained bounded entry points. `make check-full` and
-  release rehearsal select the full contract explicitly.
+- `scripts/check.sh` is the maintained entry point; CI runs the same script.
 - Production Go source satisfies GO-SAFETY-1: no `unsafe`, cgo, or
   `go:linkname`.
-- Full native coverage evidence instruments module packages and includes real
-  PostgreSQL; percentage acceptance follows the existing behavioral-risk policy.
 - Behavioral changes use red-green-refactor; database semantic claims use
   integration tests.
 - Fuzz regressions remain checked into `testdata/fuzz`.
