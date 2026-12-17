@@ -23,11 +23,10 @@ and mitigation. Do not include production DSNs, credentials, query arguments,
 customer data, or certificates.
 
 The repository maintainer owns private triage, remediation, release decisions,
-and coordinated disclosure. Follow the shared
-[vulnerability-management procedures](https://github.com/faustbrian/go-library-tools/blob/5f9ee29176fe07942c5ec5d504459d0ad332cec8/docs/ecosystem/security/vulnerability-management.md)
-for severity, acknowledgement and remediation targets, embargo handling,
-advisories, and affected-consumer reassessment. Keep reporter identity and
-private evidence out of public commits, logs, and release artifacts.
+and coordinated disclosure. Maintainers assess severity, coordinate a fix and
+publish a GitHub security advisory for confirmed vulnerabilities. Keep reporter
+identity and private evidence out of public commits, logs, and release
+artifacts.
 
 ## Security boundary
 
