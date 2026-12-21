@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	gopostgres "github.com/faustbrian/go-postgres/v3"
@@ -66,6 +68,68 @@ func TestStartDatabasePreservesStartupFailure(t *testing.T) {
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("startDatabase() error = %v, want sentinel", err)
 	}
+}
+
+func TestStartDatabaseCleansUpReturnedContainerOnStartupFailure(t *testing.T) {
+	startupErr := errors.New("startup readiness failed")
+	cleanupErr := errors.New("cleanup failed")
+	for _, test := range []struct {
+		name        string
+		terminate   func(context.Context) error
+		wantCleanup error
+		wantPanic   bool
+	}{
+		{name: "successful cleanup"},
+		{name: "cleanup error", terminate: func(context.Context) error { return cleanupErr }, wantCleanup: cleanupErr},
+		{name: "cleanup panic", terminate: func(context.Context) error { panic("private native panic details") }, wantPanic: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			container := &stubDatabase{terminate: test.terminate}
+			setupCalls := 0
+			result, err := startDatabase(context.Background(), Config{
+				CleanupTimeout: time.Second,
+				Setup:          func(context.Context, string) error { setupCalls++; return nil },
+			}, func(context.Context, Config) (startedDatabase, error) {
+				return startedDatabase{container: container}, startupErr
+			})
+			if result != nil || !errors.Is(err, startupErr) || container.terminations != 1 || setupCalls != 0 {
+				t.Fatalf("startup failure result=%v, error=%v, terminations=%d, setups=%d", result, err, container.terminations, setupCalls)
+			}
+			if test.wantCleanup != nil && !errors.Is(err, test.wantCleanup) {
+				t.Fatalf("error=%v, want joined cleanup error", err)
+			}
+			if test.wantPanic && (!strings.Contains(err.Error(), "container termination panicked") || strings.Contains(err.Error(), "private native panic details")) {
+				t.Fatal("cleanup panic replaced startup failure or disclosed panic details")
+			}
+		})
+	}
+}
+
+func TestStartDatabaseBoundsReturnedContainerCleanupAfterStartupCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		startupErr := errors.New("readiness canceled during startup")
+		const timeout = time.Second
+		container := &stubDatabase{terminate: func(cleanup context.Context) error {
+			if cleanup.Err() != nil {
+				t.Error("startup cancellation prevented owned resource cleanup")
+			}
+			deadline, bounded := cleanup.Deadline()
+			if !bounded || time.Until(deadline) != timeout {
+				t.Error("startup failure cleanup lost its independent timeout")
+			}
+			<-cleanup.Done()
+			return cleanup.Err()
+		}}
+		result, err := startDatabase(ctx, Config{CleanupTimeout: timeout}, func(context.Context, Config) (startedDatabase, error) {
+			cancel()
+			return startedDatabase{container: container}, startupErr
+		})
+		if result != nil || !errors.Is(err, startupErr) || !errors.Is(err, context.DeadlineExceeded) || container.terminations != 1 {
+			t.Fatalf("startup cancellation result=%v, error=%v, terminations=%d", result, err, container.terminations)
+		}
+	})
 }
 
 func TestOpenRejectsNilAndCanceledContextsBeforeStarting(t *testing.T) {

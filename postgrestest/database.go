@@ -69,8 +69,10 @@ type Database struct {
 
 // Open creates a PostgreSQL container, waits for readiness, obtains a DSN,
 // and invokes the optional setup hook synchronously. Nil or already-canceled
-// ctx is refused before startup. A successful result transfers fixture ownership
-// to the caller, who must Shutdown it. Returned connection-string/setup errors
+// ctx is refused before startup. Startup failures attempt to terminate any
+// returned container with an independent cleanup timeout and join cleanup errors.
+// A successful result transfers fixture ownership to the caller, who must
+// Shutdown it. Returned connection-string/setup errors
 // may join cleanup errors and can contain native or application credentials.
 // Setup must cooperate with ctx; cleanup bounds cannot preempt blocking code.
 func Open(ctx context.Context, config Config) (*Database, error) {
@@ -122,6 +124,9 @@ func startPostgreSQL(ctx context.Context, config Config) (startedDatabase, error
 		config.Image,
 		options...,
 	)
+	if container == nil {
+		return startedDatabase{}, err
+	}
 
 	return startedDatabase{container: container, native: container}, err
 }
@@ -130,7 +135,15 @@ func startDatabase(ctx context.Context, config Config, starter databaseStarter) 
 	config = withDefaults(config)
 	started, err := starter(ctx, config)
 	if err != nil {
-		return nil, fmt.Errorf("postgrestest: start PostgreSQL: %w", err)
+		startupErr := fmt.Errorf("postgrestest: start PostgreSQL: %w", err)
+		if started.container == nil {
+			return nil, startupErr
+		}
+		// testcontainerspostgres.Run can return an owned container together with
+		// a readiness/startup error; it still needs termination before returning.
+		cleanupCtx, cancel := cleanupContext(ctx, config.CleanupTimeout)
+		defer cancel()
+		return nil, errors.Join(startupErr, terminate(cleanupCtx, started.container))
 	}
 
 	dsn, err := started.container.ConnectionString(ctx, "sslmode=disable")

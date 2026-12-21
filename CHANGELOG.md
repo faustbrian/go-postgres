@@ -5,6 +5,14 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-12-21
+
+### Fixed
+
+- Terminate an owned PostgreSQL test container when startup or readiness fails
+  after creating it. Cleanup remains bounded after caller cancellation, and
+  returned errors preserve the startup cause together with cleanup failures.
+
 ### Changed
 
 - Run CI with this repository's own `scripts/check.sh` and standard tools
