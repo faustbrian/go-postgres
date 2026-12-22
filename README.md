@@ -76,8 +76,8 @@ This example explicitly requests a bounded ping. `Pool.Raw()` returns the exact
 `*pgxpool.Pool`, so generated `sqlc` code and all native pgx operations remain
 available. [Reading rows into structs](docs/reading-rows.md) shows
 `pgx.CollectRows` with `pgx.RowToStructByName` and how to detect no rows, and
-`pool.SQLDB()` gives libraries that take a `*sql.DB`, such as a migration
-runner, a handle owned by the pool.
+`pool.SQLDB()` gives libraries that take a `*sql.DB` a handle owned by the
+pool; [migrations](docs/migrations.md) pass `pool.Raw()` to go-migrations v5.
 
 ## Safe defaults
 

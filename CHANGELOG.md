@@ -5,6 +5,15 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
+### Changed
+
+- The migrations guide and the `examples/migrations` job use go-migrations
+  v5.0.1 or later, passing the native pool from `pool.Raw()` instead of
+  `pool.SQLDB()`. go-migrations v4 under pgx stdlib can return a session it
+  meant to discard to the pool with its settings and any advisory lock still
+  on it. The example's integration test checks that every pooled session
+  comes back clean and that `Shutdown` does not wait on a migration session.
+
 ## [3.3.1] - 2026-12-21
 
 ### Fixed

@@ -102,7 +102,8 @@ connections is mandatory.
 ## database/sql handle
 
 `pool.SQLDB()` returns one `*sql.DB` over the native pool for libraries that
-take `database/sql`, such as a migration runner. The pool owns it: do not close
+take `database/sql`. go-migrations v5 takes the native pool from `Raw()`
+instead; see [migrations](migrations.md). The pool owns the handle: do not close
 it. `Shutdown` closes the handle before closing the native pool; a handle
 requested after `Shutdown` starts is already closed. The handle keeps no idle
 connections of its own and uses the same connections as native callers, so
