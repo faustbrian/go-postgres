@@ -42,7 +42,10 @@ rather than returned to the pool. `Raw()` bypasses the wrapper's acquisition
 bounds and observations, and a migration changes session settings such as
 `statement_timeout` while it runs, so run migrations on a dedicated small
 pool for the migration job, as the example does, not on the application's
-serving pool.
+serving pool. After a migration that runs outside a transaction, v5 runs
+`RESET statement_timeout`, which restores the role or database default, so a
+`statement_timeout` that `SessionInit` set on a migration-pool connection is
+lost for the rest of that connection's lifetime.
 
 Do not pass `pool.SQLDB()` to go-migrations v4. Under pgx stdlib, v4 returns
 a session it meant to discard to the pool with its settings and any advisory

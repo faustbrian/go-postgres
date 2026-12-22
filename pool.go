@@ -196,14 +196,17 @@ func newPool(
 }
 
 // SQLDB returns a database/sql handle over the native pool for libraries that
-// take a *sql.DB, such as a migration runner. The pool owns it: every call
+// take a *sql.DB. The pool owns it: every call
 // returns the same handle, callers must not close it, and Shutdown closes it
 // before closing the native pool. The handle keeps no idle connections of its
 // own, so it borrows and returns native pool connections per use. Those are
 // the same connections native users receive: session state a caller changes
 // through the handle, such as SET, SET ROLE or a RESET that drops SessionInit
 // values, persists to later native users of that connection, and closing a
-// handle-level connection only returns it to the pool. Give DDL or
+// handle-level connection only returns it to the pool. The handle is built with
+// pgx stdlib OpenDBFromPool, so a library that discards a session by returning
+// driver.ErrBadConn does not close it: the connection goes back to the pool
+// still holding its session settings and any advisory lock. Give DDL or
 // session-changing work, such as migrations, a dedicated small pool. Like Raw,
 // it bypasses wrapper acquisition bounds, shutdown admission and observations.
 // After Shutdown begins it returns a closed handle whose operations fail with
