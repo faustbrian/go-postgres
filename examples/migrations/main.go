@@ -1,7 +1,7 @@
 // Command migrations applies embedded schema changes as a deployment job on a
 // dedicated small pool. DATABASE_URL and a reachable database are required.
-// The pool owns the database/sql handle the runner uses, and go-migrations
-// reads the embedded SQL files; the application owns pool cleanup.
+// The go-migrations backend borrows the pool's native *pgxpool.Pool and reads
+// the embedded SQL files; the application owns pool shutdown.
 package main
 
 import (
@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	migrations "github.com/faustbrian/go-migrations/v4"
-	migrationpostgres "github.com/faustbrian/go-migrations/v4/postgres"
+	migrations "github.com/faustbrian/go-migrations/v5"
+	migrationpostgres "github.com/faustbrian/go-migrations/v5/postgres"
 	"github.com/faustbrian/go-postgres/v3"
 )
 
@@ -59,12 +59,21 @@ func run(ctx context.Context) error {
 		}
 	}()
 
+	return migrate(ctx, pool)
+}
+
+// migrate plans and applies the embedded migrations on pool. The runner
+// releases every migration session before it returns, so the caller can shut
+// pool down without waiting on one.
+func migrate(ctx context.Context, pool *postgres.Pool) error {
 	source, err := migrations.NewEmbedSource(migrationFiles, "schema")
 	if err != nil {
 		return fmt.Errorf("create migration source: %w", err)
 	}
+	// The backend borrows the native pool; each migration session leases one
+	// pooled connection until the runner releases it.
 	backend, err := migrationpostgres.New(
-		pool.SQLDB(),
+		pool.Raw(),
 		migrationpostgres.WithLockTimeout(30*time.Second),
 		migrationpostgres.WithStatementTimeout(5*time.Minute),
 	)
