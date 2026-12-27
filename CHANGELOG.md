@@ -7,6 +7,11 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ### Added
 
+- `postgrestest.OpenExternal` can use a PostgreSQL test server selected through
+  `ExternalConfig.DSNEnv`. It creates a unique database under the existing
+  login by default. Disposable clusters can opt into exact names, a separate
+  superuser and cleanup of roles created by tests. The original `Config`
+  and container-only `Open` remain unchanged.
 - `RunTransaction` and `RunSavepoint` expose a failed rollback after a
   callback error as `*RollbackError`. Both causes remain inspectable.
 

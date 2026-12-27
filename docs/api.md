@@ -69,12 +69,17 @@ stability and behavior of each public surface.
 
 ## Testing
 
-- `postgrestest.Open` owns a real PostgreSQL container, waits for readiness,
-  runs an optional setup hook once, and exposes the DSN and native container.
-  Setup error, panic, and goroutine-termination paths perform bounded cleanup,
-  preserving the original error or panic even if cleanup itself panics.
-  `HostPort` supports stable-endpoint
-  stop/restart tests.
+- `postgrestest.Open` owns an isolated database, waits for readiness and
+  invokes `Config.Setup` once with its DSN. A container is the default;
+  `HostPort` supports stable-endpoint stop/restart tests.
+- `postgrestest.OpenExternal` with a nonblank
+  [external PostgreSQL URL](testing.md#external-postgresql) selected by
+  `ExternalConfig.DSNEnv` returns a fixture with a nil `Container()`.
+  `ExactNames` creates an exact database and superuser. `CleanupCreatedRoles` additionally claims
+  new roles on a disposable, process-exclusive cluster.
+- Setup failure, panic and goroutine termination trigger bounded cleanup.
+  External mode hides driver diagnostics and callback messages while keeping
+  setup errors matchable with `errors.Is`. Setup panic values are unchanged.
 - `Database.Shutdown` starts one caller-independent bounded termination and
   returns its shared result to concurrent and repeated callers.
 - `RunIsolated` executes a test callback once in a real pgx transaction that

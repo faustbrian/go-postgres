@@ -1,5 +1,5 @@
-// Package postgrestest provides real PostgreSQL containers for integration
-// tests. It requires a compatible container runtime for Open and never
+// Package postgrestest provides isolated PostgreSQL databases for integration
+// tests. Open uses Testcontainers; OpenExternal can use a test server. It never
 // substitutes a fake for PostgreSQL semantics. Release test fixtures with
 // Shutdown. RunIsolated rolls back only work performed on its supplied transaction.
 package postgrestest
@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,9 +29,9 @@ const (
 	defaultCleanupTimeout = 30 * time.Second
 )
 
-// Config controls an isolated PostgreSQL container. Setup runs exactly once
+// Config controls an isolated PostgreSQL database. Setup runs exactly once
 // after PostgreSQL is accepting connections and receives its complete DSN.
-// Setup errors, panics, or goroutine termination trigger bounded container
+// Setup errors, panics, or goroutine termination trigger bounded fixture
 // cleanup. The original setup panic is preserved even if termination also
 // panics.
 type Config struct {
@@ -45,20 +47,20 @@ type Config struct {
 	// HostPort optionally binds PostgreSQL to a stable loopback port. It is
 	// useful for stop/start tests whose client endpoint must not move.
 	HostPort string
-	// CleanupTimeout bounds container termination even when the setup context
+	// CleanupTimeout bounds fixture cleanup even when the setup context
 	// has already been canceled. Nonpositive values select 30s.
 	CleanupTimeout time.Duration
 	// Setup runs once after startup. An error, panic, or goroutine termination
-	// triggers bounded container cleanup without replacing the original cause.
+	// triggers bounded cleanup. See OpenExternal for diagnostic redaction.
 	Setup func(context.Context, string) error
 }
 
-// Database owns a PostgreSQL test container and its connection string. Acquire
+// Database owns a PostgreSQL test fixture and its connection string. Acquire
 // it with Open; its zero value is not usable and it must not be copied after use.
 // Concurrent Shutdown calls share one termination; native Container operations
 // require separate application coordination.
 type Database struct {
-	container      testDatabase
+	fixture        databaseFixture
 	native         *testcontainerspostgres.PostgresContainer
 	dsn            string
 	cleanupTimeout time.Duration
@@ -67,13 +69,14 @@ type Database struct {
 	shutdownErr    error
 }
 
-// Open creates a PostgreSQL container, waits for readiness, obtains a DSN,
+// Open creates a PostgreSQL fixture, waits for readiness, obtains a DSN,
 // and invokes the optional setup hook synchronously. Nil or already-canceled
 // ctx is refused before startup. Startup failures attempt to terminate any
 // returned container with an independent cleanup timeout and join cleanup errors.
 // A successful result transfers fixture ownership to the caller, who must
-// Shutdown it. Returned connection-string/setup errors
-// may join cleanup errors and can contain native or application credentials.
+// Shutdown it. Container connection-string/setup errors may join cleanup
+// errors and can contain native or application credentials. A caller
+// panic still propagates.
 // Setup must cooperate with ctx; cleanup bounds cannot preempt blocking code.
 func Open(ctx context.Context, config Config) (*Database, error) {
 	return openDatabase(ctx, config, startPostgreSQL)
@@ -86,9 +89,58 @@ func openDatabase(ctx context.Context, config Config, starter databaseStarter) (
 	if err := ctx.Err(); err != nil {
 		return nil, context.Cause(ctx)
 	}
-	config = withDefaults(config)
-
 	return startDatabase(ctx, config, starter)
+}
+
+// ExternalConfig selects a disposable server for OpenExternal. The embedded
+// Config also supplies the container settings when the variable is blank.
+type ExternalConfig struct {
+	Config
+	// DSNEnv names an environment variable holding a PostgreSQL
+	// maintenance URL. An empty name or blank value keeps Testcontainers.
+	// Otherwise Database is a prefix and the server login is reused. Image,
+	// HostPort, Username and Password are ignored for generated databases.
+	DSNEnv string
+	// ExactNames creates Database and a fresh LOGIN SUPERUSER
+	// with Username and Password instead. Use only on disposable test
+	// servers. OpenExternal waits for overlapping names in this process until ctx
+	// ends. Existing objects are never adopted.
+	ExactNames bool
+	// CleanupCreatedRoles reserves every new role on a disposable external
+	// cluster exclusively for this process. The last overlapping fixture
+	// removes roles created since registration. Never enable on a shared
+	// server, even when using a separate database.
+	CleanupCreatedRoles bool
+}
+
+// OpenExternal creates a fixture on the explicitly selected disposable
+// cluster. If DSNEnv is blank or unset it uses Open with the embedded Config.
+// External errors redact native diagnostics; setup errors retain errors.Is
+// matching without exposing callback messages or wrapped causes.
+func OpenExternal(ctx context.Context, config ExternalConfig) (*Database, error) {
+	return openExternal(ctx, config, startPostgreSQL)
+}
+
+func openExternal(ctx context.Context, config ExternalConfig, starter databaseStarter) (*Database, error) {
+	if ctx == nil {
+		return nil, gopostgres.ErrContextRequired
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, context.Cause(ctx)
+	}
+	if url := strings.TrimSpace(os.Getenv(config.DSNEnv)); url != "" {
+		config.Config = withDefaults(config.Config)
+		return startExternal(ctx, config, url)
+	}
+	return startDatabase(ctx, config.Config, starter)
+}
+
+type databaseFixture interface {
+	shutdown(context.Context) error
+}
+
+func (s startedDatabase) shutdown(ctx context.Context) error {
+	return s.container.Terminate(ctx)
 }
 
 type testDatabase interface {
@@ -158,7 +210,9 @@ func startDatabase(ctx context.Context, config Config, starter databaseStarter) 
 	}
 
 	database := &Database{
-		container: started.container, native: started.native, dsn: dsn,
+		fixture:        started,
+		native:         started.native,
+		dsn:            dsn,
 		cleanupTimeout: config.CleanupTimeout,
 		shutdownDone:   make(chan struct{}),
 	}
@@ -233,17 +287,18 @@ func (d *Database) DSN() string {
 	return d.dsn
 }
 
-// Container borrows the native testcontainers PostgreSQL container without
-// transferring ownership. Direct stop/start or termination bypasses this helper
+// Container returns nil for external fixtures. Otherwise it borrows the
+// native testcontainers PostgreSQL container without transferring ownership.
+// Direct stop/start or termination bypasses this helper
 // lifecycle; coordinate it explicitly and retain responsibility for Shutdown.
 func (d *Database) Container() *testcontainerspostgres.PostgresContainer {
 	return d.native
 }
 
-// Shutdown starts one caller-independent, bounded container termination and
+// Shutdown starts one caller-independent, bounded fixture cleanup and
 // lets each caller wait with its own context. Repeated calls return the shared
-// terminal termination result. The first caller supplies context values, but
-// its cancellation/deadline is detached from termination and replaced with the
+// terminal cleanup result. The first caller supplies context values, but
+// its cancellation/deadline is detached from cleanup and replaced with the
 // configured cleanup timeout. A caller that stops waiting has not proved cleanup
 // completed. Native termination must cooperate with its context; it is not
 // forcibly interrupted. Nil ctx is refused without starting termination.
@@ -258,7 +313,7 @@ func (d *Database) Shutdown(ctx context.Context) error {
 		go func() {
 			cleanupCtx, cancel := cleanupContext(ctx, d.cleanupTimeout)
 			defer cancel()
-			d.shutdownErr = terminate(cleanupCtx, d.container)
+			d.shutdownErr = safeCleanup(cleanupCtx, d.fixture.shutdown)
 			close(d.shutdownDone)
 		}()
 	})
@@ -271,14 +326,18 @@ func (d *Database) Shutdown(ctx context.Context) error {
 	}
 }
 
-func terminate(ctx context.Context, database testDatabase) (err error) {
+func terminate(ctx context.Context, database testDatabase) error {
+	return safeCleanup(ctx, func(ctx context.Context) error { return database.Terminate(ctx) })
+}
+
+func safeCleanup(ctx context.Context, cleanup func(context.Context) error) (err error) {
 	defer func() {
 		if recover() != nil {
 			err = errors.New("postgrestest: container termination panicked")
 		}
 	}()
 
-	return database.Terminate(ctx)
+	return cleanup(ctx)
 }
 
 func withDefaults(config Config) Config {
