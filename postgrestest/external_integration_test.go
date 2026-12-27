@@ -371,40 +371,48 @@ func externalCanceledDuringCreate(t *testing.T) {
 	assertResources(t, admin, cfg.Config, false, false)
 }
 
-// The server committed the DDL but the client did not receive the reply.
-// Only the two in-flight names were reserved; a missing object is also valid.
+// Commit the DDL before blocking the remaining response on a lock. A
+// canceled command is not evidence that the reserved role was never created.
 func externalLostCreateAcknowledgement(t *testing.T) {
 	admin := fixtureConn(t, os.Getenv(externalEnv))
-	for _, kind := range []string{"role", "database"} {
-		t.Run(kind, func(t *testing.T) {
-			cfg := exactFixture("lost_ack")
-			f := &externalFixture{
-				admin: fixtureConn(t, os.Getenv(externalEnv)), database: cfg.Database, role: cfg.Username,
-			}
-			if err := f.register(t.Context(), false); err != nil {
-				t.Fatal(err)
-			}
-			execFixture(t, admin, "CREATE ROLE lost_ack_owner NOLOGIN")
-			if kind == "role" {
-				f.creatingRole = true
-			} else {
-				var err error
-				f.roleID, err = f.objectID(t.Context(), lookupRole, cfg.Username)
-				if err != nil {
-					t.Fatal(err)
-				}
-				execFixture(t, admin, "CREATE DATABASE lost_ack OWNER lost_ack_owner")
-				f.creatingDatabase = true
-			}
-			if err := f.admin.Close(t.Context()); err != nil {
-				t.Fatal("simulate a lost reply")
-			}
-			if err := f.shutdown(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			assertResources(t, admin, cfg.Config, false, false)
-		})
+	cfg := exactFixture("lost_ack")
+	f := &externalFixture{
+		admin: fixtureConn(t, os.Getenv(externalEnv)), database: cfg.Database, role: cfg.Username,
 	}
+	if err := f.register(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { execFixture(t, admin, "DROP ROLE IF EXISTS lost_ack_owner") })
+
+	execFixture(t, admin, "SELECT pg_advisory_lock(867541)")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	created := make(chan error, 1)
+	go func() {
+		const ddl = "BEGIN; CREATE ROLE lost_ack_owner NOLOGIN; COMMIT; SELECT pg_advisory_lock(867541)"
+		var err error
+		f.roleID, err = f.createObject(ctx, lookupRole, f.role, &f.creatingRole, ddl, cfg.CleanupTimeout)
+		created <- err
+	}()
+
+	for {
+		var exists bool
+		if err := admin.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=$1)", f.role).Scan(&exists); err != nil {
+			t.Fatal("server did not commit the reserved login")
+		}
+		if exists {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-created; !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted CREATE: %v", err)
+	}
+	if err := f.shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertResources(t, admin, cfg.Config, false, false)
 }
 
 func externalShutdownReleasesNameAfterDropFailure(t *testing.T) {

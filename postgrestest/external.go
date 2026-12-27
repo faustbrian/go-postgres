@@ -281,6 +281,27 @@ func (f *externalFixture) drop(ctx context.Context, query, name string, owned ui
 	return externalError(ctx, "drop fixture object", err)
 }
 
+// A closed client connection does not imply the backend has stopped. A
+// replacement must wait for the CREATE session to finish before looking for
+// objects: an empty catalog observed earlier could be followed by a commit.
+func waitForCreator(ctx context.Context, admin *pgx.Conn, pid uint32) error {
+	for {
+		var active int
+		err := admin.QueryRow(ctx, "SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid=$1", pid).Scan(&active)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return externalError(ctx, "check fixture creator", err)
+		}
+		select {
+		case <-ctx.Done():
+			return externalError(ctx, "wait for fixture creator", ctx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
 func (f *externalFixture) shutdown(ctx context.Context) error {
 	// Cancellation during startup can close the pgx session after the role
 	// was created. Cleanup must not inherit that broken session.
@@ -294,7 +315,14 @@ func (f *externalFixture) shutdown(ctx context.Context) error {
 			_ = replacement.Close(ctx)
 			return errors.Join(errors.New("postgrestest: cannot verify original fixture cluster"), f.release(ctx))
 		}
+		previousPID := f.admin.PgConn().PID()
 		f.admin = replacement
+		if f.creatingRole || f.creatingDatabase {
+			if err := waitForCreator(ctx, replacement, previousPID); err != nil {
+				_ = replacement.Close(ctx)
+				return errors.Join(err, f.release(ctx))
+			}
+		}
 	}
 	defer f.admin.Close(ctx)
 	databaseErr := f.drop(ctx, lookupDatabase, f.database, f.databaseID, f.creatingDatabase, "DROP DATABASE "+pgx.Identifier{f.database}.Sanitize()+" WITH (FORCE)")
