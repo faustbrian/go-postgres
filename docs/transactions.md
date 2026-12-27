@@ -34,7 +34,7 @@ join ordinary rollback errors so both remain inspectable. A panic raised by
 trusted native code during commit or savepoint release also triggers bounded
 rollback before the original panic propagates.
 
-Use `errors.AsType[*postgres.RollbackError](err)` to inspect the cleanup
+Use `errors.AsType` with `*postgres.RollbackError` to inspect the cleanup
 failure separately from the callback. Its cause may include database details.
 The callback is the first joined error, followed by any cleanup failure.
 
