@@ -5,8 +5,16 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
+### Added
+
+- `RunTransaction` and `RunSavepoint` expose a failed rollback after a
+  callback error as `*RollbackError`. Both causes remain inspectable.
+
 ### Changed
 
+- An already closed transaction no longer adds `pgx.ErrTxClosed` to a
+  callback error during rollback. This does not guarantee rollback or
+  make it safe to retry the callback.
 - The migrations guide and the `examples/migrations` job use go-migrations
   v5.0.1 or later, passing the native pool from `pool.Raw()` instead of
   `pool.SQLDB()`. go-migrations v4 under pgx stdlib can return a session it

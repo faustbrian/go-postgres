@@ -30,7 +30,7 @@ any application deployment.
 | TLS downgrade or impersonation | typed all-host TLS override; TLS guide | verified roots, names, secret rotation, network policy |
 | pool exhaustion | finite maximum and acquisition timeout; stats | concurrency limits, capacity budget, leak prevention |
 | cancellation loss | caller contexts propagated; uncanceled rollback only | set request/job and statement deadlines |
-| partial transaction cleanup | one commit or rollback path; joined errors | avoid external side effects or own retry/idempotency |
+| partial transaction cleanup | one finalization path; inspect `*RollbackError` | redact native causes; never assume a closed transaction rolled back |
 | telemetry data leak | bounded event schema; no SQL/arguments/raw errors | safe exporters, allow-listed query names |
 | cardinality attack | fixed operation/outcome/kind/state values | never add tenant/input labels in adapters |
 | implicit credential acquisition | required explicit resolver after finite DSN admission | bound resolver acquisition and cooperate with context |

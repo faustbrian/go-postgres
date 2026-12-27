@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"testing"
 
@@ -53,8 +54,62 @@ func TestRunTransactionPreservesCallbackAndRollbackErrors(t *testing.T) {
 	if !errors.Is(err, callbackErr) || !errors.Is(err, rollbackErr) {
 		t.Fatalf("RunTransaction() error = %v, want callback and rollback errors", err)
 	}
+	if err.Error() != "callback failed\npostgres: rollback transaction: rollback failed" {
+		t.Fatalf("changed callback and cleanup diagnostics: %v", err)
+	}
 	if tx.commits != 0 || tx.rollbacks != 1 {
 		t.Fatalf("finalization calls = commit %d rollback %d, want 0 and 1", tx.commits, tx.rollbacks)
+	}
+}
+
+func TestAlreadyClosedRollbackDoesNotAddACleanupFailure(t *testing.T) {
+	t.Parallel()
+
+	body := errors.New("operation failed")
+	tx := &stubTx{rollbackErr: pgx.ErrTxClosed}
+	err := RunTransaction(context.Background(), &stubBeginner{tx: tx}, TransactionOptions{},
+		func(context.Context, pgx.Tx) error { return body })
+	if !errors.Is(err, body) || errors.Is(err, pgx.ErrTxClosed) {
+		t.Errorf("transaction error = %v, want only the callback failure", err)
+	}
+
+	child := &stubTx{rollbackErr: fmt.Errorf("child: %w", pgx.ErrTxClosed)}
+	err = RunSavepoint(context.Background(), &stubTx{beginTx: child}, SavepointOptions{},
+		func(context.Context, pgx.Tx) error { return body })
+	if !errors.Is(err, body) || errors.Is(err, pgx.ErrTxClosed) {
+		t.Errorf("savepoint error = %v, want only the callback failure", err)
+	}
+	if tx.rollbacks != 1 || child.rollbacks != 1 || tx.commits != 0 || child.commits != 0 {
+		t.Fatal("closed rollback should finalize each callback failure only once")
+	}
+}
+
+func TestRollbackFailureIdentifiesOnlyTheCleanupCause(t *testing.T) {
+	t.Parallel()
+
+	body := fmt.Errorf("callback: %w", pgx.ErrTxClosed)
+	failure := errors.New("cleanup failed")
+	joined := errors.Join(pgx.ErrTxClosed, failure)
+	tx := &stubTx{rollbackErr: joined}
+	err := RunTransaction(context.Background(), &stubBeginner{tx: tx}, TransactionOptions{},
+		func(context.Context, pgx.Tx) error { return body })
+	if !errors.Is(err, body) || !errors.Is(err, failure) {
+		t.Fatalf("transaction lost a cause: %v", err)
+	}
+	cleanup, ok := errors.AsType[*RollbackError](err)
+	if !ok || errors.Unwrap(cleanup) != joined || errors.Is(cleanup, body) {
+		t.Fatalf("transaction cleanup did not isolate the rollback cause: %v", err)
+	}
+
+	child := &stubTx{rollbackErr: context.DeadlineExceeded}
+	err = RunSavepoint(context.Background(), &stubTx{beginTx: child}, SavepointOptions{},
+		func(context.Context, pgx.Tx) error { return body })
+	if !errors.Is(err, body) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("savepoint lost a cause: %v", err)
+	}
+	cleanup, ok = errors.AsType[*RollbackError](err)
+	if !ok || !errors.Is(cleanup, context.DeadlineExceeded) || errors.Is(cleanup, body) {
+		t.Fatalf("savepoint cleanup did not isolate the rollback cause: %v", err)
 	}
 }
 
