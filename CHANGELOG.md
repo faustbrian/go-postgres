@@ -5,6 +5,10 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
+No unreleased changes.
+
+## [3.4.0] - 2026-12-27
+
 ### Added
 
 - `postgrestest.OpenExternal` can use a PostgreSQL test server selected through
@@ -370,7 +374,9 @@ The following initial scope is included in `v1.0.1`.
 - exact production coverage, race, leak, fuzz, benchmark, safety, lint,
   vulnerability, documentation, compatibility, and release automation
 
-[Unreleased]: https://github.com/faustbrian/go-postgres/compare/v3.3.0...HEAD
+[Unreleased]: https://github.com/faustbrian/go-postgres/compare/v3.4.0...HEAD
+[3.4.0]: https://github.com/faustbrian/go-postgres/compare/v3.3.1...v3.4.0
+[3.3.1]: https://github.com/faustbrian/go-postgres/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/faustbrian/go-postgres/compare/v3.2.1...v3.3.0
 [3.2.1]: https://github.com/faustbrian/go-postgres/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/faustbrian/go-postgres/compare/v3.1.0...v3.2.0
