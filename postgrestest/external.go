@@ -24,7 +24,7 @@ const (
 
 var errInvalidURL = errors.New("expected a PostgreSQL URL without identity overrides")
 
-func externalURL(base string, config Config) (string, error) {
+func externalURL(base string, config ExternalConfig) (string, error) {
 	parsed, err := url.Parse(base)
 	if err != nil || parsed.Scheme != "postgres" && parsed.Scheme != "postgresql" || parsed.Fragment != "" || parsed.Opaque != "" {
 		return "", errInvalidURL
@@ -44,7 +44,7 @@ func externalURL(base string, config Config) (string, error) {
 	}
 	parsed.Path = "/" + config.Database
 	parsed.RawPath = ""
-	if config.ExternalExactNames {
+	if config.ExactNames {
 		parsed.User = url.UserPassword(config.Username, config.Password)
 	}
 	dsn := parsed.String()
@@ -52,7 +52,7 @@ func externalURL(base string, config Config) (string, error) {
 	if err != nil || target.Database != config.Database {
 		return "", errInvalidURL
 	}
-	if config.ExternalExactNames && (target.User != config.Username || target.Password != config.Password) {
+	if config.ExactNames && (target.User != config.Username || target.Password != config.Password) {
 		return "", errInvalidURL
 	}
 	for _, fallback := range target.Fallbacks {
@@ -63,12 +63,12 @@ func externalURL(base string, config Config) (string, error) {
 	return dsn, nil
 }
 
-func externalName(config Config) (string, error) {
+func externalName(config ExternalConfig) (string, error) {
 	name := config.Database
 	if strings.ContainsRune(name, 0) || !utf8.ValidString(name) {
 		return "", errors.New("invalid database identifier")
 	}
-	if config.ExternalExactNames {
+	if config.ExactNames {
 		if len(name) > identifierBytes || len(config.Username) > identifierBytes || !utf8.ValidString(config.Username) ||
 			strings.ContainsRune(config.Username, 0) || strings.ContainsRune(config.Password, 0) || !utf8.ValidString(config.Password) {
 			return "", errors.New("invalid exact database or login")
@@ -89,7 +89,7 @@ func externalName(config Config) (string, error) {
 	return name + suffix, nil
 }
 
-func startExternal(parent context.Context, config Config, base string) (*Database, error) {
+func startExternal(parent context.Context, config ExternalConfig, base string) (*Database, error) {
 	ctx, cancel := context.WithTimeout(parent, externalStartupTimeout)
 	defer cancel()
 	name, err := externalName(config)
@@ -99,22 +99,22 @@ func startExternal(parent context.Context, config Config, base string) (*Databas
 	config.Database = name
 	dsn, err := externalURL(base, config)
 	if err != nil {
-		return nil, fmt.Errorf("postgrestest: %s: %w", config.ExternalDSNEnv, err)
+		return nil, fmt.Errorf("postgrestest: %s: %w", config.DSNEnv, err)
 	}
 	adminConfig, err := pgx.ParseConfig(base)
 	if err != nil {
-		return nil, fmt.Errorf("postgrestest: %s: %w", config.ExternalDSNEnv, errInvalidURL)
+		return nil, fmt.Errorf("postgrestest: %s: %w", config.DSNEnv, errInvalidURL)
 	}
 	admin, err := connectAdmin(ctx, adminConfig)
 	if err != nil {
 		return nil, err
 	}
 	fixture := &externalFixture{admin: admin, database: name}
-	if config.ExternalExactNames {
+	if config.ExactNames {
 		fixture.role = config.Username
 	}
 	database := &Database{
-		cleanup: fixture.shutdown, dsn: dsn,
+		fixture: fixture, dsn: dsn,
 		cleanupTimeout: config.CleanupTimeout, shutdownDone: make(chan struct{}),
 	}
 	if err := fixture.create(ctx, config, dsn); err != nil {
@@ -175,39 +175,44 @@ func externalError(ctx context.Context, operation string, err error) error {
 }
 
 type externalFixture struct {
-	admin              *pgx.Conn
-	database, role     string
-	databaseID, roleID uint32
-	batch              *fixtureBatch
+	admin                          *pgx.Conn
+	database, role                 string
+	databaseID, roleID             uint32
+	creatingDatabase, creatingRole bool
+	batch                          *fixtureBatch
 }
 
-func (f *externalFixture) create(ctx context.Context, config Config, dsn string) error {
+func (f *externalFixture) create(ctx context.Context, config ExternalConfig, dsn string) error {
 	if err := f.register(ctx, config.CleanupCreatedRoles); err != nil {
 		return err
 	}
 	owner := ""
+	var err error
 	if f.role != "" {
 		role := pgx.Identifier{f.role}.Sanitize()
-		// CREATE ROLE does not support protocol parameters. pgx's simple
-		// protocol binds the password as a safely escaped SQL literal.
-		_, err := f.admin.Exec(ctx, "CREATE ROLE "+role+" LOGIN SUPERUSER PASSWORD $1", pgx.QueryExecModeSimpleProtocol, config.Password)
-		if err != nil {
-			return externalError(ctx, "create fixture login", err)
-		}
-		f.roleID, err = f.createdID(ctx, lookupRole, f.role, config.CleanupTimeout)
+		// Never leave a privileged login on the server if CREATE commits
+		// but the connection closes before we can read its identifier.
+		f.roleID, err = f.createObject(ctx, lookupRole, f.role, &f.creatingRole,
+			"CREATE ROLE "+role+" NOLOGIN", config.CleanupTimeout)
 		if err != nil {
 			return err
 		}
 		owner = " OWNER " + role
 	}
-	if _, err := f.admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{f.database}.Sanitize()+owner); err != nil {
-		return externalError(ctx, "create fixture database", err)
-	}
-	id, err := f.createdID(ctx, lookupDatabase, f.database, config.CleanupTimeout)
+
+	f.databaseID, err = f.createObject(ctx, lookupDatabase, f.database, &f.creatingDatabase,
+		"CREATE DATABASE "+pgx.Identifier{f.database}.Sanitize()+owner, config.CleanupTimeout)
 	if err != nil {
 		return err
 	}
-	f.databaseID = id
+	if f.role != "" {
+		// ALTER ROLE does not support protocol parameters. pgx's simple
+		// protocol binds the password as an escaped SQL literal.
+		role := pgx.Identifier{f.role}.Sanitize()
+		if _, err := f.admin.Exec(ctx, "ALTER ROLE "+role+" LOGIN SUPERUSER PASSWORD $1", pgx.QueryExecModeSimpleProtocol, config.Password); err != nil {
+			return externalError(ctx, "enable fixture login", err)
+		}
+	}
 	target, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		return externalError(ctx, "connect fixture database", err)
@@ -226,6 +231,29 @@ func (f *externalFixture) objectID(ctx context.Context, query, name string) (uin
 	return oid, externalError(ctx, "identify fixture object", err)
 }
 
+// Registration holds the name until shutdown. Only reserve an absent
+// object. A server rejection is definitive; a lost acknowledgement is not.
+// In the latter case shutdown reconciles this one reservation on the same
+// disposable cluster. A confirmed OID always takes precedence over a name.
+func (f *externalFixture) createObject(ctx context.Context, query, name string, pending *bool, ddl string, timeout time.Duration) (uint32, error) {
+	var existing uint32
+	err := f.admin.QueryRow(ctx, query, name).Scan(&existing)
+	if err == nil {
+		return 0, errors.New("postgrestest: fixture object already exists")
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, externalError(ctx, "check fixture name", err)
+	}
+	if _, err := f.admin.Exec(ctx, ddl); err != nil {
+		_, rejected := errors.AsType[*pgconn.PgError](err)
+		*pending = !rejected && !pgconn.SafeToRetry(err)
+		return 0, externalError(ctx, "create fixture object", err)
+	}
+	id, err := f.createdID(ctx, query, name, timeout)
+	*pending = err != nil
+	return id, err
+}
+
 // A successful CREATE transfers ownership. Caller cancellation must not close
 // the session before we have recorded the identifier needed for cleanup.
 func (f *externalFixture) createdID(parent context.Context, query, name string, timeout time.Duration) (uint32, error) {
@@ -234,15 +262,19 @@ func (f *externalFixture) createdID(parent context.Context, query, name string, 
 	return f.objectID(ctx, query, name)
 }
 
-func (f *externalFixture) drop(ctx context.Context, query, name string, owned uint32, statement string) error {
-	if owned == 0 {
+func (f *externalFixture) drop(ctx context.Context, query, name string, owned uint32, pending bool, statement string) error {
+	if owned == 0 && !pending {
 		return nil
 	}
-	id, err := f.objectID(ctx, query, name)
-	if err != nil {
-		return err
+	var id uint32
+	err := f.admin.QueryRow(ctx, query, name).Scan(&id)
+	if pending && errors.Is(err, pgx.ErrNoRows) {
+		return nil
 	}
-	if id != owned {
+	if err != nil {
+		return externalError(ctx, "check fixture ownership", err)
+	}
+	if !pending && id != owned {
 		return errors.New("postgrestest: refusing to drop a replacement object")
 	}
 	_, err = f.admin.Exec(ctx, statement)
@@ -265,7 +297,7 @@ func (f *externalFixture) shutdown(ctx context.Context) error {
 		f.admin = replacement
 	}
 	defer f.admin.Close(ctx)
-	databaseErr := f.drop(ctx, lookupDatabase, f.database, f.databaseID, "DROP DATABASE "+pgx.Identifier{f.database}.Sanitize()+" WITH (FORCE)")
-	roleErr := f.drop(ctx, lookupRole, f.role, f.roleID, "DROP ROLE "+pgx.Identifier{f.role}.Sanitize())
+	databaseErr := f.drop(ctx, lookupDatabase, f.database, f.databaseID, f.creatingDatabase, "DROP DATABASE "+pgx.Identifier{f.database}.Sanitize()+" WITH (FORCE)")
+	roleErr := f.drop(ctx, lookupRole, f.role, f.roleID, f.creatingRole, "DROP ROLE "+pgx.Identifier{f.role}.Sanitize())
 	return errors.Join(databaseErr, roleErr, f.release(ctx))
 }

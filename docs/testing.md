@@ -49,7 +49,7 @@ ensure the selected port is isolated from concurrent jobs.
 
 ## External PostgreSQL
 
-For CI without a container runtime, give `ExternalDSNEnv` the **name** of a
+For CI without a container runtime, give `ExternalConfig.DSNEnv` the **name** of a
 variable containing the maintenance URL of one disposable PostgreSQL server.
 Use a `postgres://` or `postgresql://` URL with login credentials in the
 authority, the maintenance database in the path, and connection options such
@@ -59,9 +59,9 @@ parameters, service files or startup options. Keep the URL and fixture DSN
 out of logs.
 
 ```go
-db, err := postgrestest.Open(ctx, postgrestest.Config{
-    ExternalDSNEnv: "TEST_DATABASE_URL",
-    Database:       "store_test",
+db, err := postgrestest.OpenExternal(ctx, postgrestest.ExternalConfig{
+    Config: postgrestest.Config{Database: "store_test"},
+    DSNEnv: "TEST_DATABASE_URL",
 })
 if err != nil {
     t.Fatal(err)
@@ -88,7 +88,7 @@ and drops it, not the server. It does not sweep roles by default.
 
 **Only on a private, disposable cluster:**
 
-- Set `ExternalExactNames` when the test requires a specific database and
+- Set `ExactNames` when the test requires a specific database and
   owner. Supply `Database`, `Username` and `Password` explicitly. Container
   defaults apply when omitted. The maintenance login must be a superuser;
   the fixture creates and later drops its own superuser login. Use synthetic
@@ -105,10 +105,15 @@ and drops it, not the server. It does not sweep roles by default.
   mode at a shared service. Concurrent tests must use distinct test-role
   names. A working directory, schema or database is not a cluster boundary.
 
-Use a stable endpoint, do not rename, replace or transfer fixture objects,
-and close application pools before calling `Shutdown`. Keep the test service
-available until cleanup completes. After a connection loss with uncertain DDL
-ownership, cleanup timeout or failed drop, inspect the disposable cluster
+Reserve the fixture names exclusively for this process. Do not create,
+rename, replace or transfer those objects through another client. Use a
+stable endpoint and close application pools before calling `Shutdown`.
+Keep the test service available until cleanup completes. If a CREATE loses
+its acknowledgement,
+cleanup rechecks the reserved, previously absent name on the same cluster.
+The exact login gains privileges only after the database and login OIDs are
+known. After a connection loss with uncertain DDL ownership, a cleanup
+timeout or a failed drop, inspect the disposable cluster
 before reusing it. The helper does not adopt objects left over by an earlier
 process. External startup errors omit native diagnostics. External setup errors
 preserve `errors.Is` but do not expose callback text or an unwrapped error
@@ -117,7 +122,7 @@ chain. Do not include secrets in panic values; these propagate unchanged.
 The package's integration tests create their own disposable server unless
 `POSTGRESTEST_DISPOSABLE_URL` supplies an exclusive cluster with an
 administrative login. That setting is for this repository's tests only, not a
-default read by `Open`.
+default read by either opener.
 
 ## Transaction isolation helper
 

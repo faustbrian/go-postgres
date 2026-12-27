@@ -29,7 +29,7 @@ func TestExternalRefusesInvalidTargetsBeforeStartup(t *testing.T) {
 	} {
 		t.Setenv(externalEnv, value)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		_, err := openDatabase(ctx, Config{ExternalDSNEnv: externalEnv}, func(context.Context, Config) (startedDatabase, error) {
+		_, err := openExternal(ctx, ExternalConfig{DSNEnv: externalEnv}, func(context.Context, Config) (startedDatabase, error) {
 			t.Fatal("configured external server started a container")
 			return startedDatabase{}, nil
 		})
@@ -43,7 +43,7 @@ func TestExternalRefusesInvalidTargetsBeforeStartup(t *testing.T) {
 func TestExternalBlankEnvironmentKeepsContainer(t *testing.T) {
 	t.Setenv(externalEnv, "  ")
 	expected := errors.New("container starter selected")
-	_, err := openDatabase(t.Context(), Config{ExternalDSNEnv: externalEnv}, func(context.Context, Config) (startedDatabase, error) {
+	_, err := openExternal(t.Context(), ExternalConfig{DSNEnv: externalEnv}, func(context.Context, Config) (startedDatabase, error) {
 		return startedDatabase{}, expected
 	})
 	if !errors.Is(err, expected) {
@@ -52,14 +52,14 @@ func TestExternalBlankEnvironmentKeepsContainer(t *testing.T) {
 }
 
 func TestExternalRejectsUnsafeIdentifiers(t *testing.T) {
-	for _, bad := range []Config{
-		{Database: "truncated\x00tail"},
-		{Database: strings.Repeat("ø", 32), ExternalExactNames: true},
-		{Username: strings.Repeat("x", 64), ExternalExactNames: true},
-		{Username: "bad\x00name", ExternalExactNames: true},
-		{Password: "bad\x00password", ExternalExactNames: true},
+	for _, bad := range []ExternalConfig{
+		{Config: Config{Database: "truncated\x00tail"}},
+		{Config: Config{Database: strings.Repeat("ø", 32)}, ExactNames: true},
+		{Config: Config{Username: strings.Repeat("x", 64)}, ExactNames: true},
+		{Config: Config{Username: "bad\x00name"}, ExactNames: true},
+		{Config: Config{Password: "bad\x00password"}, ExactNames: true},
 	} {
-		if _, err := externalName(withDefaults(bad)); err == nil {
+		if _, err := externalName(bad); err == nil {
 			t.Error("accepted a value PostgreSQL could truncate")
 		}
 	}
@@ -70,7 +70,7 @@ func TestExternalReadinessHandlesDeadlineWithoutCredentials(t *testing.T) {
 	t.Setenv(externalEnv, "postgres://user:"+secret+"@/postgres?host="+t.TempDir())
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
-	_, err := Open(ctx, Config{ExternalDSNEnv: externalEnv})
+	_, err := OpenExternal(ctx, ExternalConfig{DSNEnv: externalEnv})
 	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), secret) {
 		t.Fatal("expected secret-safe readiness deadline")
 	}
@@ -78,7 +78,7 @@ func TestExternalReadinessHandlesDeadlineWithoutCredentials(t *testing.T) {
 
 func TestExternalConfigRejectsMultiServerURLs(t *testing.T) {
 	for _, base := range []string{"postgres://user@one,two/db", "postgres://user@/db?host=one%2Ctwo"} {
-		if _, err := externalURL(base, withDefaults(Config{})); err == nil {
+		if _, err := externalURL(base, ExternalConfig{Config: withDefaults(Config{})}); err == nil {
 			t.Error("allowed a fixture to connect to another service")
 		}
 	}
@@ -86,9 +86,9 @@ func TestExternalConfigRejectsMultiServerURLs(t *testing.T) {
 
 func TestExternalURLPreservesConnectionOptionsAndIdentity(t *testing.T) {
 	const base = "postgres://admin:synthetic@service:5433/postgres?sslmode=disable&application_name=fixture"
-	config := Config{Database: "fixture", Username: "role", Password: "literal'\\:@/?", ExternalExactNames: true}
+	config := ExternalConfig{Config: Config{Database: "fixture", Username: "role", Password: "literal'\\:@/?"}, ExactNames: true}
 	for _, exact := range []bool{false, true} {
-		config.ExternalExactNames = exact
+		config.ExactNames = exact
 		dsn, err := externalURL(base, config)
 		if err != nil {
 			t.Fatal(err)

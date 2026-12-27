@@ -1,5 +1,5 @@
 // Package postgrestest provides isolated PostgreSQL databases for integration
-// tests. Open uses Testcontainers or an explicit test server. It never
+// tests. Open uses Testcontainers; OpenExternal can use a test server. It never
 // substitutes a fake for PostgreSQL semantics. Release test fixtures with
 // Shutdown. RunIsolated rolls back only work performed on its supplied transaction.
 package postgrestest
@@ -47,27 +47,11 @@ type Config struct {
 	// HostPort optionally binds PostgreSQL to a stable loopback port. It is
 	// useful for stop/start tests whose client endpoint must not move.
 	HostPort string
-	// ExternalDSNEnv names an environment variable holding a PostgreSQL
-	// maintenance URL. An empty name or blank value keeps Testcontainers.
-	// Otherwise Database is a prefix and the server login is reused. Image,
-	// HostPort, Username and Password are ignored for generated databases.
-	ExternalDSNEnv string
-	// ExternalExactNames creates Database and a fresh LOGIN SUPERUSER
-	// with Username and Password instead. Use only on disposable test
-	// servers. Open waits for overlapping names in this process until ctx
-	// ends. Existing objects are never adopted.
-	ExternalExactNames bool
-	// CleanupCreatedRoles reserves every new role on a disposable external
-	// cluster exclusively for this process. The last overlapping fixture
-	// removes roles created since registration. Never enable on a shared
-	// server, even when using a separate database.
-	CleanupCreatedRoles bool
 	// CleanupTimeout bounds fixture cleanup even when the setup context
 	// has already been canceled. Nonpositive values select 30s.
 	CleanupTimeout time.Duration
 	// Setup runs once after startup. An error, panic, or goroutine termination
-	// triggers bounded cleanup. External setup errors retain errors.Is
-	// matching but hide the callback message and wrapped errors.
+	// triggers bounded cleanup. See OpenExternal for diagnostic redaction.
 	Setup func(context.Context, string) error
 }
 
@@ -76,7 +60,7 @@ type Config struct {
 // Concurrent Shutdown calls share one termination; native Container operations
 // require separate application coordination.
 type Database struct {
-	cleanup        func(context.Context) error
+	fixture        databaseFixture
 	native         *testcontainerspostgres.PostgresContainer
 	dsn            string
 	cleanupTimeout time.Duration
@@ -91,8 +75,8 @@ type Database struct {
 // returned container with an independent cleanup timeout and join cleanup errors.
 // A successful result transfers fixture ownership to the caller, who must
 // Shutdown it. Container connection-string/setup errors may join cleanup
-// errors and can contain native or application credentials. External mode
-// redacts driver and setup diagnostics; a caller panic still propagates.
+// errors and can contain native or application credentials. A caller
+// panic still propagates.
 // Setup must cooperate with ctx; cleanup bounds cannot preempt blocking code.
 func Open(ctx context.Context, config Config) (*Database, error) {
 	return openDatabase(ctx, config, startPostgreSQL)
@@ -105,13 +89,58 @@ func openDatabase(ctx context.Context, config Config, starter databaseStarter) (
 	if err := ctx.Err(); err != nil {
 		return nil, context.Cause(ctx)
 	}
-	config = withDefaults(config)
-	if config.ExternalDSNEnv != "" {
-		if url := strings.TrimSpace(os.Getenv(config.ExternalDSNEnv)); url != "" {
-			return startExternal(ctx, config, url)
-		}
-	}
 	return startDatabase(ctx, config, starter)
+}
+
+// ExternalConfig selects a disposable server for OpenExternal. The embedded
+// Config also supplies the container settings when the variable is blank.
+type ExternalConfig struct {
+	Config
+	// DSNEnv names an environment variable holding a PostgreSQL
+	// maintenance URL. An empty name or blank value keeps Testcontainers.
+	// Otherwise Database is a prefix and the server login is reused. Image,
+	// HostPort, Username and Password are ignored for generated databases.
+	DSNEnv string
+	// ExactNames creates Database and a fresh LOGIN SUPERUSER
+	// with Username and Password instead. Use only on disposable test
+	// servers. OpenExternal waits for overlapping names in this process until ctx
+	// ends. Existing objects are never adopted.
+	ExactNames bool
+	// CleanupCreatedRoles reserves every new role on a disposable external
+	// cluster exclusively for this process. The last overlapping fixture
+	// removes roles created since registration. Never enable on a shared
+	// server, even when using a separate database.
+	CleanupCreatedRoles bool
+}
+
+// OpenExternal creates a fixture on the explicitly selected disposable
+// cluster. If DSNEnv is blank or unset it uses Open with the embedded Config.
+// External errors redact native diagnostics; setup errors retain errors.Is
+// matching without exposing callback messages or wrapped causes.
+func OpenExternal(ctx context.Context, config ExternalConfig) (*Database, error) {
+	return openExternal(ctx, config, startPostgreSQL)
+}
+
+func openExternal(ctx context.Context, config ExternalConfig, starter databaseStarter) (*Database, error) {
+	if ctx == nil {
+		return nil, gopostgres.ErrContextRequired
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, context.Cause(ctx)
+	}
+	if url := strings.TrimSpace(os.Getenv(config.DSNEnv)); url != "" {
+		config.Config = withDefaults(config.Config)
+		return startExternal(ctx, config, url)
+	}
+	return startDatabase(ctx, config.Config, starter)
+}
+
+type databaseFixture interface {
+	shutdown(context.Context) error
+}
+
+func (s startedDatabase) shutdown(ctx context.Context) error {
+	return s.container.Terminate(ctx)
 }
 
 type testDatabase interface {
@@ -181,7 +210,7 @@ func startDatabase(ctx context.Context, config Config, starter databaseStarter) 
 	}
 
 	database := &Database{
-		cleanup:        func(ctx context.Context) error { return started.container.Terminate(ctx) },
+		fixture:        started,
 		native:         started.native,
 		dsn:            dsn,
 		cleanupTimeout: config.CleanupTimeout,
@@ -284,7 +313,7 @@ func (d *Database) Shutdown(ctx context.Context) error {
 		go func() {
 			cleanupCtx, cancel := cleanupContext(ctx, d.cleanupTimeout)
 			defer cancel()
-			d.shutdownErr = safeCleanup(cleanupCtx, d.cleanup)
+			d.shutdownErr = safeCleanup(cleanupCtx, d.fixture.shutdown)
 			close(d.shutdownDone)
 		}()
 	})

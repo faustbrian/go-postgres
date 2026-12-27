@@ -71,10 +71,11 @@ stability and behavior of each public surface.
 
 - `postgrestest.Open` owns an isolated database, waits for readiness and
   invokes `Config.Setup` once with its DSN. A container is the default;
-  `HostPort` supports stable-endpoint stop/restart tests. With a nonblank
+  `HostPort` supports stable-endpoint stop/restart tests.
+- `postgrestest.OpenExternal` with a nonblank
   [external PostgreSQL URL](testing.md#external-postgresql) selected by
-  `ExternalDSNEnv`, `Container()` returns nil. `ExternalExactNames` creates an
-  exact database and superuser. `CleanupCreatedRoles` additionally claims
+  `ExternalConfig.DSNEnv` returns a fixture with a nil `Container()`.
+  `ExactNames` creates an exact database and superuser. `CleanupCreatedRoles` additionally claims
   new roles on a disposable, process-exclusive cluster.
 - Setup failure, panic and goroutine termination trigger bounded cleanup.
   External mode hides driver diagnostics and callback messages while keeping

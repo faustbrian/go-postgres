@@ -38,6 +38,7 @@ func TestExternalFixtures(t *testing.T) {
 	t.Run("SameNamedReplacementSurvives", externalSameNamedReplacementSurvives)
 	t.Run("RestrictedServiceLogin", externalRestrictedServiceLogin)
 	t.Run("CanceledDuringCreate", externalCanceledDuringCreate)
+	t.Run("LostCreateAcknowledgement", externalLostCreateAcknowledgement)
 	t.Run("ShutdownReleasesNameAfterDropFailure", externalShutdownReleasesNameAfterDropFailure)
 }
 
@@ -57,9 +58,9 @@ func fixtureConn(t *testing.T, dsn string) *pgx.Conn {
 	return conn
 }
 
-func openFixture(t *testing.T, config Config) *Database {
+func openFixture(t *testing.T, config ExternalConfig) *Database {
 	t.Helper()
-	d, err := Open(t.Context(), config)
+	d, err := OpenExternal(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,13 +100,13 @@ func assertResources(t *testing.T, conn *pgx.Conn, config Config, db, role bool)
 	}
 }
 
-func exactFixture(name string) Config {
-	return Config{ExternalDSNEnv: externalEnv, Database: name, Username: name + "_owner", Password: "a'\\:@/?", ExternalExactNames: true, CleanupCreatedRoles: true}
+func exactFixture(name string) ExternalConfig {
+	return ExternalConfig{DSNEnv: externalEnv, Config: Config{Database: name, Username: name + "_owner", Password: "a'\\:@/?"}, ExactNames: true, CleanupCreatedRoles: true}
 }
 
 func externalGeneratedDatabases(t *testing.T) {
 	admin := fixtureConn(t, os.Getenv(externalEnv))
-	cfg := Config{ExternalDSNEnv: externalEnv, Database: strings.Repeat("é", 41), Username: "unused"}
+	cfg := ExternalConfig{DSNEnv: externalEnv, Config: Config{Database: strings.Repeat("é", 41), Username: "unused"}}
 	d := openFixture(t, cfg)
 	second := openFixture(t, cfg)
 	got, err := pgx.ParseConfig(d.DSN())
@@ -146,11 +147,11 @@ func externalExactNamesAndWaitCancellation(t *testing.T) {
 		return nil
 	}
 	d := openFixture(t, cfg)
-	for _, change := range []func(*Config){func(c *Config) { c.Database = "other" }, func(c *Config) { c.Username = "other" }} {
+	for _, change := range []func(*ExternalConfig){func(c *ExternalConfig) { c.Database = "other" }, func(c *ExternalConfig) { c.Username = "other" }} {
 		other := cfg
 		change(&other)
 		ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
-		_, err := Open(ctx, other)
+		_, err := OpenExternal(ctx, other)
 		cancel()
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("competing Open: %v", err)
@@ -165,7 +166,7 @@ func externalExactNamesAndWaitCancellation(t *testing.T) {
 	if err := d.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	assertResources(t, admin, cfg, false, false)
+	assertResources(t, admin, cfg.Config, false, false)
 	openFixture(t, cfg)
 }
 
@@ -174,19 +175,19 @@ func externalCollisionNeverAdoptsExistingObjects(t *testing.T) {
 	cfg := exactFixture("collision")
 	execFixture(t, admin, "CREATE DATABASE collision")
 	t.Cleanup(func() { execFixture(t, admin, "DROP DATABASE collision") })
-	_, err := Open(t.Context(), cfg)
+	_, err := OpenExternal(t.Context(), cfg)
 	if err == nil {
 		t.Fatal("accepted a pre-existing database")
 	}
-	assertResources(t, admin, cfg, true, false)
+	assertResources(t, admin, cfg.Config, true, false)
 	execFixture(t, admin, "CREATE ROLE collision_owner")
 	t.Cleanup(func() { execFixture(t, admin, "DROP ROLE collision_owner") })
 	cfg.Database = "other"
-	_, err = Open(t.Context(), cfg)
+	_, err = OpenExternal(t.Context(), cfg)
 	if err == nil {
 		t.Fatal("accepted an existing role")
 	}
-	assertResources(t, admin, cfg, false, true)
+	assertResources(t, admin, cfg.Config, false, true)
 }
 
 func externalCleanupWaitsForOpeningFixture(t *testing.T) {
@@ -214,7 +215,7 @@ func externalCleanupWaitsForOpeningFixture(t *testing.T) {
 		err error
 	}
 	opened := make(chan result, 1)
-	go func() { d, err := Open(ctx, cfg); opened <- result{d, err} }()
+	go func() { d, err := OpenExternal(ctx, cfg); opened <- result{d, err} }()
 	for {
 		var exists bool
 		if err := admin.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=$1)", cfg.Username).Scan(&exists); err != nil {
@@ -228,7 +229,7 @@ func externalCleanupWaitsForOpeningFixture(t *testing.T) {
 	if err := first.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
-	assertResources(t, admin, cfg, false, true)
+	assertResources(t, admin, cfg.Config, false, true)
 	if err := block.Close(ctx); err != nil {
 		t.Fatal("release template1")
 	}
@@ -239,11 +240,11 @@ func externalCleanupWaitsForOpeningFixture(t *testing.T) {
 	releaseFixture(t, next.db)
 	conn := fixtureConn(t, next.db.DSN())
 	execFixture(t, conn, "CREATE ROLE ephemeral")
-	generated := openFixture(t, Config{ExternalDSNEnv: externalEnv})
+	generated := openFixture(t, ExternalConfig{DSNEnv: externalEnv})
 	if err := next.db.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
-	assertResources(t, admin, cfg, false, false)
+	assertResources(t, admin, cfg.Config, false, false)
 	assertResources(t, admin, Config{Database: cfg.Database, Username: "ephemeral"}, false, true)
 	if err := generated.Shutdown(ctx); err != nil {
 		t.Fatal(err)
@@ -276,7 +277,7 @@ func externalSetupFailureCleanup(t *testing.T) {
 			go func() {
 				defer close(done)
 				defer func() { recovered = recover() }()
-				_, err = Open(ctx, cfg)
+				_, err = OpenExternal(ctx, cfg)
 			}()
 			<-done
 			if err != nil && (strings.Contains(err.Error(), "postgres:") || strings.Contains(err.Error(), cfg.Password) || strings.Contains(err.Error(), url.UserPassword(cfg.Username, cfg.Password).String())) {
@@ -285,7 +286,7 @@ func externalSetupFailureCleanup(t *testing.T) {
 			if kind == "error" && !errors.Is(err, cause) || kind == "panic" && recovered != cause || kind == "goexit" && (err != nil || recovered != nil) {
 				t.Fatalf("setup termination: %v, %v", err, recovered)
 			}
-			assertResources(t, admin, cfg, false, false)
+			assertResources(t, admin, cfg.Config, false, false)
 		})
 	}
 }
@@ -294,11 +295,11 @@ func externalRefusesReservedLogin(t *testing.T) {
 	admin := fixtureConn(t, os.Getenv(externalEnv))
 	cfg := exactFixture("unreachable")
 	cfg.Username = "pg_reserved_fixture"
-	_, err := Open(t.Context(), cfg)
+	_, err := OpenExternal(t.Context(), cfg)
 	if err == nil || strings.Contains(err.Error(), cfg.Password) {
 		t.Fatal("expected redacted CREATE ROLE rejection")
 	}
-	assertResources(t, admin, cfg, false, false)
+	assertResources(t, admin, cfg.Config, false, false)
 }
 
 func externalClusterSweepKeepsRenamedBaseline(t *testing.T) {
@@ -317,7 +318,7 @@ func externalSameNamedReplacementSurvives(t *testing.T) {
 	admin := fixtureConn(t, os.Getenv(externalEnv))
 	cfg := exactFixture("replacement")
 	cfg.CleanupCreatedRoles = false
-	d, err := Open(t.Context(), cfg)
+	d, err := OpenExternal(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +331,7 @@ func externalSameNamedReplacementSurvives(t *testing.T) {
 	if err = d.Shutdown(t.Context()); err == nil {
 		t.Error("expected object identity mismatch")
 	}
-	assertResources(t, admin, cfg, true, true)
+	assertResources(t, admin, cfg.Config, true, true)
 }
 
 func externalRestrictedServiceLogin(t *testing.T) {
@@ -346,7 +347,7 @@ func externalRestrictedServiceLogin(t *testing.T) {
 	}
 	parsed.User = url.UserPassword("fixture_creator", password)
 	t.Setenv(externalEnv, parsed.String())
-	d := openFixture(t, Config{ExternalDSNEnv: externalEnv})
+	d := openFixture(t, ExternalConfig{DSNEnv: externalEnv})
 	if err := d.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -362,19 +363,55 @@ func externalCanceledDuringCreate(t *testing.T) {
 	t.Cleanup(func() { execFixture(t, admin, "ROLLBACK") })
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
-	_, err := Open(ctx, cfg)
+	_, err := OpenExternal(ctx, cfg)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected deadline, got %v", err)
 	}
 	execFixture(t, admin, "ROLLBACK")
-	assertResources(t, admin, cfg, false, false)
+	assertResources(t, admin, cfg.Config, false, false)
+}
+
+// The server committed the DDL but the client did not receive the reply.
+// Only the two in-flight names were reserved; a missing object is also valid.
+func externalLostCreateAcknowledgement(t *testing.T) {
+	admin := fixtureConn(t, os.Getenv(externalEnv))
+	for _, kind := range []string{"role", "database"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg := exactFixture("lost_ack")
+			f := &externalFixture{
+				admin: fixtureConn(t, os.Getenv(externalEnv)), database: cfg.Database, role: cfg.Username,
+			}
+			if err := f.register(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			execFixture(t, admin, "CREATE ROLE lost_ack_owner NOLOGIN")
+			if kind == "role" {
+				f.creatingRole = true
+			} else {
+				var err error
+				f.roleID, err = f.objectID(t.Context(), lookupRole, cfg.Username)
+				if err != nil {
+					t.Fatal(err)
+				}
+				execFixture(t, admin, "CREATE DATABASE lost_ack OWNER lost_ack_owner")
+				f.creatingDatabase = true
+			}
+			if err := f.admin.Close(t.Context()); err != nil {
+				t.Fatal("simulate a lost reply")
+			}
+			if err := f.shutdown(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			assertResources(t, admin, cfg.Config, false, false)
+		})
+	}
 }
 
 func externalShutdownReleasesNameAfterDropFailure(t *testing.T) {
 	admin := fixtureConn(t, os.Getenv(externalEnv))
 	cfg := exactFixture("busy_login")
 	cfg.CleanupCreatedRoles = false
-	d, err := Open(t.Context(), cfg)
+	d, err := OpenExternal(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +424,7 @@ func externalShutdownReleasesNameAfterDropFailure(t *testing.T) {
 	if second := d.Shutdown(t.Context()); !errors.Is(second, first) {
 		t.Fatal("shutdown changed the shared result")
 	}
-	assertResources(t, admin, cfg, false, true)
+	assertResources(t, admin, cfg.Config, false, true)
 	execFixture(t, admin, "DROP SCHEMA other_fixture")
 	execFixture(t, admin, "DROP ROLE busy_login_owner")
 	openFixture(t, cfg)

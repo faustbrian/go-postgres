@@ -28,7 +28,7 @@ adapter packages. See the [migration guide](docs/migration.md#v2-to-v3-clean-rep
 - PostgreSQL 14, 15, 16, 17, or 18
 - A Docker-compatible runtime for container-based integration tests. A
   [caller-selected test server](docs/testing.md#external-postgresql) lets
-  `postgrestest.Open` run without one.
+  `postgrestest.OpenExternal` run without one.
 
 ## Installation
 
