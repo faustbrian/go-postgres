@@ -26,8 +26,9 @@ adapter packages. See the [migration guide](docs/migration.md#v2-to-v3-clean-rep
   GO-2026-6809 in `crypto/x509` and GO-2026-6859 in `net/http`
 - pgx 5.11.x
 - PostgreSQL 14, 15, 16, 17, or 18
-- Docker-compatible container runtime only for `postgrestest` and integration
-  tests
+- A Docker-compatible runtime for container-based integration tests. A
+  [caller-selected test server](docs/testing.md#external-postgresql) lets
+  `postgrestest.Open` run without one.
 
 ## Installation
 
@@ -113,8 +114,8 @@ the server when `InsecureSkipVerify` is enabled.
 - [`adapters/otel`](adapters/otel/observer.go):
   optional standard OpenTelemetry metrics adapter
 - [`postgrestest`](postgrestest/database.go):
-  optional Testcontainers lifecycle and always-rollback
-  transaction helpers for real PostgreSQL
+  isolated databases on Testcontainers or an external server, and
+  always-rollback transaction helpers for real PostgreSQL
 
 Query tracing is provided by
 [`go-telemetry/v4/instrumentation/postgres`](https://pkg.go.dev/github.com/faustbrian/go-telemetry/v4/instrumentation/postgres)
