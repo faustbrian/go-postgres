@@ -5,7 +5,12 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
-No unreleased changes.
+### Added
+
+- `ValidateExplicitDSN` checks that the supplied PostgreSQL URL or keyword
+  string declares the host, database, user and password. A role can refuse
+  partial identities before pgx fills missing values from other sources.
+  Existing native resolution remains opt-in and unchanged.
 
 ## [3.4.0] - 2026-12-27
 

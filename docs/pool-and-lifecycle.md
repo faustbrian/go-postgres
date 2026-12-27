@@ -12,6 +12,27 @@ quoted keyword values, IPv6, Unix sockets, and multi-host fallback lists. The
 package never returns the input DSN in its own validation errors. Treat the
 native parsed configuration and `Database.DSN()` test helper output as secrets.
 
+### Require the source identity in the connection string
+
+If a role must not fill missing credentials from the environment, call
+`ValidateExplicitDSN` on its secret before selecting `NativeConfig`. A URL
+must supply a username, password, host and database in its authority and
+path. Percent-encode spaces and reserved characters in credentials. In
+keyword syntax, supply `host`, `dbname` (or `database`), `user` and
+`password` once each. Quote values containing whitespace or escape the
+next byte with a backslash. Each host in a list must be explicit.
+Use keyword syntax for lists containing IPv6 addresses. The
+check refuses service indirection, host-address overrides and duplicate
+identity fields rather than guessing which principal should win.
+
+Admission checks declarations only, up to the default DSN byte limit.
+It does not acquire credentials, validate TLS material, resolve names or
+contact the database. Keep the original value secret and pass it unchanged
+to native resolution. A caller that needs separate trust roots, port or TLS
+mode must still set and enforce them. Explicit credentials do not disable
+pgx's native defaults for other settings. This check is not a filter for
+connection options from untrusted users.
+
 ## Sizing
 
 Start from the PostgreSQL connection budget, subtract administration,
