@@ -72,12 +72,18 @@ func TestAlreadyClosedRollbackDoesNotAddACleanupFailure(t *testing.T) {
 	if !errors.Is(err, body) || errors.Is(err, pgx.ErrTxClosed) {
 		t.Errorf("transaction error = %v, want only the callback failure", err)
 	}
+	if _, ok := errors.AsType[*RollbackError](err); ok {
+		t.Errorf("closed transaction incorrectly marked as a rollback failure: %v", err)
+	}
 
 	child := &stubTx{rollbackErr: fmt.Errorf("child: %w", pgx.ErrTxClosed)}
 	err = RunSavepoint(context.Background(), &stubTx{beginTx: child}, SavepointOptions{},
 		func(context.Context, pgx.Tx) error { return body })
 	if !errors.Is(err, body) || errors.Is(err, pgx.ErrTxClosed) {
 		t.Errorf("savepoint error = %v, want only the callback failure", err)
+	}
+	if _, ok := errors.AsType[*RollbackError](err); ok {
+		t.Errorf("closed savepoint incorrectly marked as a rollback failure: %v", err)
 	}
 	if tx.rollbacks != 1 || child.rollbacks != 1 || tx.commits != 0 || child.commits != 0 {
 		t.Fatal("closed rollback should finalize each callback failure only once")

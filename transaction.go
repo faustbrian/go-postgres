@@ -245,12 +245,11 @@ func rollbackTransaction(ctx context.Context, tx pgx.Tx, timeout time.Duration) 
 		return nil
 	}
 
-	// Only ignore a closed transaction on its own. An errors.Is check
-	// would also hide independent failures joined with ErrTxClosed.
-	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-		if cause == pgx.ErrTxClosed {
-			return nil
-		}
+	// Match a wrapped closed transaction, but keep a compound failure
+	// intact: ErrTxClosed in one branch says nothing about its siblings.
+	var multiple interface{ Unwrap() []error }
+	if errors.Is(err, pgx.ErrTxClosed) && !errors.As(err, &multiple) {
+		return nil
 	}
 
 	return &RollbackError{Cause: err}
