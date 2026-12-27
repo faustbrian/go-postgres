@@ -19,6 +19,21 @@ var (
 	ErrNilTransactionCallback = errors.New("postgres: transaction callback is nil")
 )
 
+// RollbackError wraps a cleanup failure joined to a callback error by
+// RunTransaction or RunSavepoint. It does not describe a commit failure.
+type RollbackError struct {
+	// Cause is the error returned by Rollback. It may contain sensitive data.
+	Cause error
+}
+
+// Error includes the native diagnostic. Do not log it without redaction.
+func (e *RollbackError) Error() string {
+	return fmt.Sprintf("postgres: rollback transaction: %v", e.Cause)
+}
+
+// Unwrap exposes the original rollback failure for errors.Is and errors.As.
+func (e *RollbackError) Unwrap() error { return e.Cause }
+
 // Beginner is implemented by pgx.Conn, pgxpool.Pool, pgxpool.Conn, and other
 // native pgx values that can begin a transaction with explicit options.
 type Beginner interface {
@@ -55,8 +70,9 @@ type SavepointOptions struct {
 // error requests rollback. A returned commit error is preserved without another
 // rollback attempt or a durability guarantee. It never retries fn.
 //
-// Callback and rollback errors are joined so callers can inspect both with
-// errors.Is and errors.As. A cleanup panic cannot replace
+// A rollback failure is joined to the callback error as a *RollbackError.
+// An already closed transaction (pgx.ErrTxClosed) adds no cleanup failure.
+// This does not prove that the work was rolled back. A cleanup panic cannot replace
 // a returned callback error, callback panic, or goroutine termination. A panic
 // during commit triggers bounded rollback before the original value propagates.
 //
@@ -113,7 +129,9 @@ func RunTransaction(
 // transaction; it must not finalize or retain it. The parent stays caller-owned
 // and must still be finalized independently. Context, retry and failure-window
 // rules are the same as RunTransaction; releasing a savepoint is not a durable
-// commit of its parent.
+// commit of its parent. A failed release or rollback can close the child
+// while leaving its parent in a failed state. A subsequent pgx.ErrTxClosed
+// from cleanup does not establish that the parent is usable.
 func RunSavepoint(
 	ctx context.Context,
 	parent pgx.Tx,
@@ -222,9 +240,17 @@ func rollbackTransaction(ctx context.Context, tx pgx.Tx, timeout time.Duration) 
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 
-	if err := tx.Rollback(cleanupCtx); err != nil {
-		return fmt.Errorf("postgres: rollback transaction: %w", err)
+	err := tx.Rollback(cleanupCtx)
+	if err == nil {
+		return nil
 	}
 
-	return nil
+	// Match a wrapped closed transaction, but keep a compound failure
+	// intact: ErrTxClosed in one branch says nothing about its siblings.
+	var multiple interface{ Unwrap() []error }
+	if errors.Is(err, pgx.ErrTxClosed) && !errors.As(err, &multiple) {
+		return nil
+	}
+
+	return &RollbackError{Cause: err}
 }

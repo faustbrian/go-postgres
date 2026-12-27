@@ -961,6 +961,9 @@ func TestServerTimeoutAndTransactionLossAgainstPostgreSQL(t *testing.T) {
 	if !errors.Is(err, callbackErr) || !postgres.IsConnectivity(err) {
 		t.Fatalf("rollback after connection loss error = %v", err)
 	}
+	if cleanup, ok := errors.AsType[*postgres.RollbackError](err); !ok || !postgres.IsConnectivity(cleanup) {
+		t.Fatalf("missing rollback connection loss: %v", err)
+	}
 
 	err = postgres.RunTransaction(ctx, pool.Raw(), postgres.TransactionOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 		var pid int32
@@ -1010,6 +1013,10 @@ func TestSavepointFinalizationFailuresAgainstPostgreSQL(t *testing.T) {
 	state, ok := postgres.SQLState(rollbackErr)
 	if !errors.Is(rollbackErr, callbackErr) || !ok || state != "3B001" {
 		t.Fatalf("savepoint rollback error = %v, SQLSTATE = %q, %v", rollbackErr, state, ok)
+	}
+	cleanup, ok := errors.AsType[*postgres.RollbackError](rollbackErr)
+	if !ok || !errors.Is(cleanup, postgres.Classify(rollbackErr).Postgres) {
+		t.Fatalf("missing native savepoint rollback failure: %v", rollbackErr)
 	}
 }
 

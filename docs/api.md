@@ -46,6 +46,8 @@ stability and behavior of each public surface.
   original panic value.
 - `RunSavepoint` uses pgx pseudo-nested transactions, which issue explicit
   savepoint SQL. `SavepointOptions` selects cleanup timeout and observation.
+- `*RollbackError` unwraps a failed cleanup after a callback error in either
+  runner. A rollback reporting only `pgx.ErrTxClosed` adds no second failure.
 
 ## Errors
 
