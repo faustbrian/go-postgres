@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/faustbrian/go-postgres/v3/internal/txscope"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -19,8 +20,9 @@ var (
 	ErrNilTransactionCallback = errors.New("postgres: transaction callback is nil")
 )
 
-// RollbackError wraps a cleanup failure joined to a callback error by
-// RunTransaction or RunSavepoint. It does not describe a commit failure.
+// RollbackError identifies a rollback failure, alone for a successful
+// RunRollbackOnly callback or joined to the original callback failure.
+// It does not describe a commit failure.
 type RollbackError struct {
 	// Cause is the error returned by Rollback. It may contain sensitive data.
 	Cause error
@@ -41,9 +43,8 @@ type Beginner interface {
 	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
 }
 
-// TransactionOptions combines native pgx transaction modes with the bounded
-// cleanup policy used when the callback returns an error, panics, or terminates
-// its goroutine.
+// TransactionOptions controls native pgx modes, rollback and observation for
+// RunTransaction and RunRollbackOnly.
 type TransactionOptions struct {
 	// TxOptions passes native transaction modes through without validation.
 	pgx.TxOptions
@@ -85,6 +86,42 @@ func RunTransaction(
 	beginner Beginner,
 	options TransactionOptions,
 	fn func(context.Context, pgx.Tx) error,
+) error {
+	return runTransaction(ctx, beginner, options, commitOnSuccess, fn)
+}
+
+// RunRollbackOnly begins a transaction, calls fn once and rolls back even on
+// success. It never requests a commit. A nil fn is rejected before begin.
+// The callback must not retain or finalize tx. Use pgx.ReadOnly in options to
+// restrict writes; rollback cannot undo external effects or sequence advances.
+//
+// A cleanup failure after successful work returns a *RollbackError. Discard
+// tentative results on error. As in RunTransaction, an isolated pgx.ErrTxClosed
+// adds no error but does not prove rollback. A rollback panic after successful
+// work propagates. Context, cleanup bounds, callback failures, panic and Goexit
+// follow RunTransaction. The observer sees one transaction outcome after cleanup.
+func RunRollbackOnly(
+	ctx context.Context,
+	beginner Beginner,
+	options TransactionOptions,
+	fn func(context.Context, pgx.Tx) error,
+) error {
+	return runTransaction(ctx, beginner, options, rollbackOnSuccess, fn)
+}
+
+type transactionFinish bool
+
+const (
+	commitOnSuccess   transactionFinish = true
+	rollbackOnSuccess transactionFinish = false
+)
+
+func runTransaction(
+	ctx context.Context,
+	beginner Beginner,
+	options TransactionOptions,
+	finish transactionFinish,
+	fn func(context.Context, pgx.Tx) error,
 ) (err error) {
 	if fn == nil {
 		return ErrNilTransactionCallback
@@ -116,6 +153,7 @@ func RunTransaction(
 		},
 		valueOrDefault(options.CleanupTimeout, DefaultTransactionCleanupTimeout),
 		"transaction",
+		finish,
 		fn,
 	)
 	completed = true
@@ -166,6 +204,7 @@ func RunSavepoint(
 		parent.Begin,
 		valueOrDefault(options.CleanupTimeout, DefaultTransactionCleanupTimeout),
 		"savepoint",
+		commitOnSuccess,
 		fn,
 	)
 	completed = true
@@ -178,73 +217,27 @@ func runInTransaction(
 	begin func(context.Context) (pgx.Tx, error),
 	cleanupTimeout time.Duration,
 	operation string,
+	finish transactionFinish,
 	fn func(context.Context, pgx.Tx) error,
-) (err error) {
+) error {
 	tx, err := begin(ctx)
 	if err != nil {
 		return fmt.Errorf("postgres: begin %s: %w", operation, err)
 	}
 
-	needsRollback := true
-	defer func() {
-		panicValue := recover()
-		switch {
-		case !needsRollback:
-		case panicValue != nil:
-			rollbackAfterTerminalCallback(ctx, tx, cleanupTimeout)
-		case err == nil:
-			rollbackAfterTerminalCallback(ctx, tx, cleanupTimeout)
-		default:
-			err = errors.Join(err, rollbackAfterCallbackError(ctx, tx, cleanupTimeout))
+	policy := txscope.Policy{CleanupTimeout: cleanupTimeout, RollbackError: classifyRollbackError}
+	if finish == commitOnSuccess {
+		policy.Commit = func(ctx context.Context) error {
+			if err := tx.Commit(ctx); err != nil {
+				return fmt.Errorf("postgres: commit %s: %w", operation, err)
+			}
+			return nil
 		}
-
-		if panicValue != nil {
-			panic(panicValue)
-		}
-	}()
-
-	err = fn(ctx, tx)
-	if err != nil {
-		return err
 	}
-
-	// A returned native commit result is terminal; only a commit panic leaves
-	// rollback armed for the deferred cleanup path.
-	commitErr := tx.Commit(ctx)
-	needsRollback = false
-	if commitErr != nil {
-		return fmt.Errorf("postgres: commit %s: %w", operation, commitErr)
-	}
-
-	return nil
+	return txscope.Run(ctx, tx, policy, fn)
 }
 
-func rollbackAfterCallbackError(ctx context.Context, tx pgx.Tx, timeout time.Duration) (err error) {
-	defer func() {
-		if recover() != nil {
-			err = nil
-		}
-	}()
-
-	return rollbackTransaction(ctx, tx, timeout)
-}
-
-func rollbackAfterTerminalCallback(ctx context.Context, tx pgx.Tx, timeout time.Duration) {
-	defer func() {
-		_ = recover()
-	}()
-	_ = rollbackTransaction(ctx, tx, timeout)
-}
-
-func rollbackTransaction(ctx context.Context, tx pgx.Tx, timeout time.Duration) error {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	defer cancel()
-
-	err := tx.Rollback(cleanupCtx)
-	if err == nil {
-		return nil
-	}
-
+func classifyRollbackError(err error) error {
 	// Match a wrapped closed transaction, but keep a compound failure
 	// intact: ErrTxClosed in one branch says nothing about its siblings.
 	var multiple interface{ Unwrap() []error }

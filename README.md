@@ -80,6 +80,10 @@ available. [Reading rows into structs](docs/reading-rows.md) shows
 `pool.SQLDB()` gives libraries that take a `*sql.DB` a handle owned by the
 pool; [migrations](docs/migrations.md) pass `pool.Raw()` to go-migrations v5.
 
+For a snapshot that must end in rollback even after a successful read,
+use [`RunRollbackOnly`](docs/transactions.md#roll-back-a-successful-callback).
+Choose read-only access explicitly in the pgx options.
+
 ## Safe defaults
 
 | Setting | Default |

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -36,6 +37,153 @@ func TestRunTransactionCommitsSuccessWithNativeOptions(t *testing.T) {
 	if tx.commits != 1 || tx.rollbacks != 0 {
 		t.Fatalf("finalization calls = commit %d rollback %d, want 1 and 0", tx.commits, tx.rollbacks)
 	}
+}
+
+func TestRunRollbackOnlyReportsFailedCleanupAfterSuccess(t *testing.T) {
+	t.Parallel()
+	cleanup := errors.New("snapshot cleanup failed")
+	tx := &stubTx{rollbackErr: cleanup}
+	db := &stubBeginner{tx: tx}
+	var got Observation
+	calls := 0
+	options := TransactionOptions{
+		TxOptions: pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly},
+		Observer:  ObserverFunc(func(_ context.Context, obs Observation) { got = obs }),
+	}
+	err := RunRollbackOnly(t.Context(), db, options, func(_ context.Context, borrowed pgx.Tx) error {
+		calls++
+		if borrowed != tx {
+			t.Fatal("callback received another transaction")
+		}
+		return nil
+	})
+	if db.options != options.TxOptions || calls != 1 || tx.commits != 0 || tx.rollbacks != 1 {
+		t.Fatalf("calls = %d, commits = %d, rollbacks = %d", calls, tx.commits, tx.rollbacks)
+	}
+	failure, ok := errors.AsType[*RollbackError](err)
+	if !ok || failure.Cause != cleanup || !errors.Is(err, cleanup) || got.Operation != OperationTransaction || got.Outcome != OutcomeError {
+		t.Fatalf("cleanup: %v, observation: %+v", err, got)
+	}
+}
+
+func TestRunRollbackOnlyDetachesCleanupAfterSuccessfulCallback(t *testing.T) {
+	t.Parallel()
+	type requestID struct{}
+	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), requestID{}, "original"))
+	defer cancel()
+	var observation Observation
+	phase := "body"
+	tx := &stubTx{rollback: func(cleanup context.Context) error {
+		deadline, bounded := cleanup.Deadline()
+		if !bounded || cleanup.Err() != nil || cleanup.Value(requestID{}) != "original" ||
+			time.Until(deadline) <= 0 || time.Until(deadline) > time.Second {
+			t.Error("rollback did not retain values with a fresh cleanup budget")
+		}
+		phase = "rolled back"
+		return nil
+	}}
+	err := RunRollbackOnly(ctx, &stubBeginner{tx: tx}, TransactionOptions{
+		CleanupTimeout: time.Second,
+		Observer: ObserverFunc(func(_ context.Context, result Observation) {
+			if phase != "rolled back" {
+				t.Error("wrong observation order")
+			}
+			observation = result
+			phase = "observed"
+		}),
+	}, func(work context.Context, _ pgx.Tx) error {
+		if work != ctx {
+			t.Error("callback context changed")
+		}
+		cancel()
+		return nil
+	})
+	if err != nil || phase != "observed" || observation.Outcome != OutcomeSuccess || tx.commits != 0 || tx.rollbacks != 1 {
+		t.Fatalf("cleanup: %v, phase %s, observation %+v", err, phase, observation)
+	}
+}
+
+func TestRunRollbackOnlyRetainsIndependentCleanupFailure(t *testing.T) {
+	t.Parallel()
+	independent := errors.New("cleanup failed")
+	compound := errors.Join(pgx.ErrTxClosed, independent)
+	for name, rollback := range map[string]error{
+		"closed":         pgx.ErrTxClosed,
+		"wrapped closed": fmt.Errorf("already done: %w", pgx.ErrTxClosed),
+		"compound":       compound,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tx := &stubTx{rollbackErr: rollback}
+			err := RunRollbackOnly(t.Context(), &stubBeginner{tx: tx}, TransactionOptions{}, func(context.Context, pgx.Tx) error { return nil })
+			if tx.commits != 0 || tx.rollbacks != 1 {
+				t.Fatalf("commit %d rollback %d", tx.commits, tx.rollbacks)
+			}
+			if !errors.Is(rollback, independent) {
+				if err != nil {
+					t.Fatalf("closed transaction: %v", err)
+				}
+				return
+			}
+			failure, ok := errors.AsType[*RollbackError](err)
+			if !ok || failure.Cause != compound || !errors.Is(err, independent) {
+				t.Fatalf("cleanup failure = %v", err)
+			}
+		})
+	}
+}
+
+func TestRunRollbackOnlyRejectsNilAndContainsFailedBegin(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("begin failed")
+	db := &stubBeginner{beginErr: failure}
+	if err := RunRollbackOnly(t.Context(), db, TransactionOptions{}, nil); !errors.Is(err, ErrNilTransactionCallback) {
+		t.Fatalf("nil callback: %v", err)
+	}
+	err := RunRollbackOnly(t.Context(), db, TransactionOptions{}, func(context.Context, pgx.Tx) error {
+		t.Fatal("callback ran after failed begin")
+		return nil
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("begin: %v", err)
+	}
+}
+
+func TestRunRollbackOnlySeparatesBodyAndCleanup(t *testing.T) {
+	t.Parallel()
+	work := errors.New("reconciliation failed")
+	cleanup := errors.New("rollback failed")
+	tx := &stubTx{rollbackErr: cleanup}
+	err := RunRollbackOnly(t.Context(), &stubBeginner{tx: tx}, TransactionOptions{}, func(context.Context, pgx.Tx) error { return work })
+	failure, ok := errors.AsType[*RollbackError](err)
+	if !ok || failure.Cause != cleanup || !errors.Is(err, work) || tx.rollbacks != 1 || tx.commits != 0 {
+		t.Fatalf("cleanup: %v, commits %d rollbacks %d", err, tx.commits, tx.rollbacks)
+	}
+}
+
+func TestRunRollbackOnlyDoesNotReplaceCallbackPanic(t *testing.T) {
+	t.Parallel()
+	tx := &stubTx{rollback: func(context.Context) error { panic("cleanup") }}
+	defer func() {
+		if recover() != "body" || tx.rollbacks != 1 || tx.commits != 0 {
+			t.Errorf("original panic or rollback lost: %+v", tx)
+		}
+	}()
+	_ = RunRollbackOnly(t.Context(), &stubBeginner{tx: tx}, TransactionOptions{}, func(context.Context, pgx.Tx) error { panic("body") })
+}
+
+func TestRunRollbackOnlyReportsCleanupPanicOnce(t *testing.T) {
+	t.Parallel()
+	tx := &stubTx{rollback: func(context.Context) error { panic("cleanup") }}
+	var observed Outcome
+	defer func() {
+		if recover() != "cleanup" || observed != OutcomePanic || tx.commits != 0 || tx.rollbacks != 1 {
+			t.Errorf("cleanup panic: observation %q, commits %d rollbacks %d", observed, tx.commits, tx.rollbacks)
+		}
+	}()
+	_ = RunRollbackOnly(t.Context(), &stubBeginner{tx: tx}, TransactionOptions{
+		Observer: ObserverFunc(func(_ context.Context, v Observation) { observed = v.Outcome }),
+	}, func(context.Context, pgx.Tx) error { return nil })
 }
 
 func TestRunTransactionPreservesCallbackAndRollbackErrors(t *testing.T) {

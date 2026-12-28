@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/faustbrian/go-postgres/v3/internal/txscope"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -44,7 +45,7 @@ func RunIsolated(
 	ctx context.Context,
 	beginner IsolationBeginner,
 	fn func(context.Context, pgx.Tx) error,
-) (err error) {
+) error {
 	if fn == nil {
 		return ErrNilIsolationCallback
 	}
@@ -54,58 +55,10 @@ func RunIsolated(
 		return fmt.Errorf("postgrestest: begin isolated transaction: %w", err)
 	}
 
-	completed := false
-	defer func() {
-		panicValue := recover()
-		if panicValue != nil || !completed {
-			rollbackAfterTerminalCallback(ctx, tx)
-			if panicValue != nil {
-				panic(panicValue)
-			}
-
-			return
-		}
-
-		if err != nil {
-			err = errors.Join(err, rollbackAfterCallbackError(ctx, tx))
-
-			return
-		}
-		err = rollbackIsolated(ctx, tx)
-	}()
-
-	err = fn(ctx, tx)
-	completed = true
-
-	return err
-}
-
-func rollbackAfterCallbackError(ctx context.Context, tx pgx.Tx) (err error) {
-	defer func() {
-		if recover() != nil {
-			err = nil
-		}
-	}()
-
-	return rollbackIsolated(ctx, tx)
-}
-
-func rollbackAfterTerminalCallback(ctx context.Context, tx pgx.Tx) {
-	defer func() {
-		_ = recover()
-	}()
-	_ = rollbackIsolated(ctx, tx)
-}
-
-func rollbackIsolated(ctx context.Context, tx pgx.Tx) error {
-	cleanupCtx, cancel := context.WithTimeout(
-		context.WithoutCancel(ctx),
-		DefaultIsolationCleanupTimeout,
-	)
-	defer cancel()
-	if err := tx.Rollback(cleanupCtx); err != nil {
-		return fmt.Errorf("postgrestest: rollback isolated transaction: %w", err)
-	}
-
-	return nil
+	return txscope.Run(ctx, tx, txscope.Policy{
+		CleanupTimeout: DefaultIsolationCleanupTimeout,
+		RollbackError: func(err error) error {
+			return fmt.Errorf("postgrestest: rollback isolated transaction: %w", err)
+		},
+	}, fn)
 }

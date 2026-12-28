@@ -86,6 +86,13 @@
       "count": 1
     },
     {
+      "rule_id": "context/no-background",
+      "path": "internal/txscope/run.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "83cfd591d093d4a9ca0d346740b81cda8912b765c0096dec0455ea94eec75122",
+      "count": 1
+    },
+    {
       "rule_id": "resource-not-closed",
       "path": "pool_test.go",
       "message_key": "resource-not-closed",
@@ -107,31 +114,10 @@
       "count": 1
     },
     {
-      "rule_id": "context/no-background",
-      "path": "postgrestest/transaction.go",
-      "message_key": "nobackground",
-      "source_fingerprint": "8447f5ef6e948712e9a5e9aa25df2fd4b01798e4361ee6d687f4cb5644cee14b",
-      "count": 1
-    },
-    {
-      "rule_id": "lifecycle/no-process-control",
-      "path": "postgrestest/transaction.go",
-      "message_key": "noprocesscontrol",
-      "source_fingerprint": "2d8baae6e6fdf3f6f3f59d1a4d310722ea4a541cc7b4a4163433d3bdfcb6f5f3",
-      "count": 1
-    },
-    {
-      "rule_id": "context/no-background",
-      "path": "transaction.go",
-      "message_key": "nobackground",
-      "source_fingerprint": "6dae94166f51dee461c3cc1598259a3a11de14389a35b033d1e1e0fe895282c5",
-      "count": 1
-    },
-    {
       "rule_id": "lifecycle/no-process-control",
       "path": "transaction.go",
       "message_key": "noprocesscontrol",
-      "source_fingerprint": "8d0f5418fe0302c62b2e7b5056c19a8f11a90e38587dd0d7f2e5d622644158a9",
+      "source_fingerprint": "57e970d886327a09f47c70f332484d54d64d7b4cb6a450f7a5810b3528d612b4",
       "count": 1
     },
     {
@@ -139,13 +125,6 @@
       "path": "transaction.go",
       "message_key": "noprocesscontrol",
       "source_fingerprint": "932aed1009c27d101fe3db27d8af08af87e6d4eed6dac08e60f3bb86294052f0",
-      "count": 1
-    },
-    {
-      "rule_id": "lifecycle/no-process-control",
-      "path": "transaction.go",
-      "message_key": "noprocesscontrol",
-      "source_fingerprint": "c5a53d2ff8cad3a599175e384aac61d3c80bb65b77da3367a463096fec752eb2",
       "count": 1
     }
   ]

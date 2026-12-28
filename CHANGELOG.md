@@ -5,7 +5,12 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
-No unreleased changes.
+### Added
+
+- `RunRollbackOnly` ends a successful callback with bounded rollback.
+  A rollback failure is returned before the caller can use its result.
+  Existing transactions still commit on success and savepoints still
+  release on success. No changes are needed for existing callers.
 
 ## [3.5.0] - 2026-12-27
 
