@@ -574,6 +574,73 @@ func (tracer panicQueryTracer) TraceQueryStart(
 
 func (panicQueryTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+func TestWithBeginKeepsOuterSavepointOwnershipAgainstPostgreSQL(t *testing.T) {
+	pool := integrationPool(t, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	conn, err := pool.Raw().Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "CREATE TEMP TABLE begin_probe(id integer primary key)"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = conn.Exec(ctx, "DROP TABLE IF EXISTS begin_probe") }()
+	insert := func(id int) func(context.Context, pgx.Tx) error {
+		return func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "INSERT INTO begin_probe VALUES ($1)", id)
+			return err
+		}
+	}
+	discard := postgres.BeginOptions{RollbackOnly: true, CleanupDeadline: time.Now().Add(5 * time.Second)}
+	if err := postgres.RunWithBegin(ctx, conn.Begin, discard, insert(1)); err != nil {
+		t.Fatal(err)
+	}
+	if state := conn.Conn().PgConn().TxStatus(); state != 'I' {
+		t.Fatalf("connection state after rollback=%c", state)
+	}
+	outer, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = outer.Rollback(ctx) }()
+	if err := insert(2)(ctx, outer); err != nil {
+		t.Fatal(err)
+	}
+	if err := postgres.RunWithBegin(ctx, outer.Begin, discard, insert(3)); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert(4)(ctx, outer); err != nil {
+		t.Fatal(err)
+	}
+	if err := outer.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = parent.Rollback(ctx) }()
+	if err := postgres.RunWithBegin(ctx, parent.Begin, postgres.BeginOptions{}, insert(5)); err != nil {
+		t.Fatal(err)
+	}
+	var released bool
+	if err := parent.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM begin_probe WHERE id = 5)").Scan(&released); err != nil || !released {
+		t.Fatalf("release visible inside parent=%t, err=%v", released, err)
+	}
+	if err := parent.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var retained []int32
+	if err := conn.QueryRow(ctx, "SELECT array_agg(id ORDER BY id) FROM begin_probe").Scan(&retained); err != nil {
+		t.Fatal(err)
+	}
+	if len(retained) != 2 || retained[0] != 2 || retained[1] != 4 {
+		t.Fatalf("after parent finalization, rows=%v; want [2 4]", retained)
+	}
+}
+
 func TestRollbackOnlyDiscardsSuccessfulSnapshotAgainstPostgreSQL(t *testing.T) {
 	pool := integrationPool(t, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)

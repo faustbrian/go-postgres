@@ -5,7 +5,11 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
-No unreleased changes.
+### Added
+
+- `RunWithBegin` accepts a native pgx `Begin` method, including the one
+  on a parent transaction. Set `BeginOptions.CleanupDeadline` to keep
+  rollback inside an absolute work budget after caller cancellation.
 
 ## [3.7.0] - 2026-12-29
 

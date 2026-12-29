@@ -16,6 +16,9 @@ const (
 )
 
 var (
+	// ErrNilBegin reports a missing transaction opener.
+	ErrNilBegin = errors.New("postgres: begin function is nil")
+
 	// ErrNilTransactionCallback reports a missing transaction body.
 	ErrNilTransactionCallback = errors.New("postgres: transaction callback is nil")
 )
@@ -87,7 +90,7 @@ func RunTransaction(
 	options TransactionOptions,
 	fn func(context.Context, pgx.Tx) error,
 ) error {
-	return runTransaction(ctx, beginner, options, commitOnSuccess, fn)
+	return runConfiguredTransaction(ctx, beginner, options, false, fn)
 }
 
 // RunRollbackOnly begins a transaction, calls fn once and rolls back even on
@@ -106,59 +109,68 @@ func RunRollbackOnly(
 	options TransactionOptions,
 	fn func(context.Context, pgx.Tx) error,
 ) error {
-	return runTransaction(ctx, beginner, options, rollbackOnSuccess, fn)
+	return runConfiguredTransaction(ctx, beginner, options, true, fn)
 }
 
-type transactionFinish bool
-
-const (
-	commitOnSuccess   transactionFinish = true
-	rollbackOnSuccess transactionFinish = false
-)
-
-func runTransaction(
+func runConfiguredTransaction(
 	ctx context.Context,
 	beginner Beginner,
 	options TransactionOptions,
-	finish transactionFinish,
+	rollbackOnly bool,
 	fn func(context.Context, pgx.Tx) error,
-) (err error) {
+) error {
+	return RunWithBegin(ctx, func(ctx context.Context) (pgx.Tx, error) {
+		return beginner.BeginTx(ctx, options.TxOptions)
+	}, BeginOptions{
+		RollbackOnly:   rollbackOnly,
+		CleanupTimeout: options.CleanupTimeout,
+		Observer:       options.Observer,
+	}, fn)
+}
+
+// BeginOptions controls finalization for RunWithBegin. It does not configure
+// the transaction itself. The supplied begin function owns the start mode.
+type BeginOptions struct {
+	// RollbackOnly discards successful work instead of committing it.
+	RollbackOnly bool
+	// CleanupTimeout limits rollback from the moment cleanup starts.
+	// Zero selects five seconds; a negative duration expires immediately.
+	CleanupTimeout time.Duration
+	// CleanupDeadline also limits rollback to this absolute time. A zero
+	// time imposes no extra limit. An elapsed deadline stays expired.
+	CleanupDeadline time.Time
+	// Observer receives one transaction observation after finalization.
+	Observer Observer
+}
+
+// RunWithBegin calls begin(ctx) once and owns the returned pgx transaction.
+// Pass a pool's Begin for default modes or a transaction's Begin for a
+// nested scope. In the latter case a successful commit releases only the
+// child savepoint. The caller still owns the parent transaction.
+//
+// Begin, fn and commit use the work context. Only rollback detaches from
+// cancellation. Its deadline is the earlier of the explicit cleanup deadline
+// and the timeout measured from rollback. A work deadline is not a cleanup
+// deadline unless the caller also sets CleanupDeadline.
+//
+// Ownership, callback errors, panic and commit outcomes follow RunTransaction.
+// With RollbackOnly set, successful work follows RunRollbackOnly instead.
+// Nil functions are rejected before acquisition. The runner never retries.
+func RunWithBegin(
+	ctx context.Context,
+	begin func(context.Context) (pgx.Tx, error),
+	options BeginOptions,
+	fn func(context.Context, pgx.Tx) error,
+) error {
 	if fn == nil {
 		return ErrNilTransactionCallback
 	}
 
-	started := time.Now()
-	completed := false
-	defer func() {
-		panicValue := recover()
-		switch {
-		case panicValue != nil:
-			observation := observationFor(OperationTransaction, started, nil)
-			observation.Outcome = OutcomePanic
-			safeObserve(ctx, options.Observer, observation)
-			panic(panicValue)
-		case !completed:
-			observation := observationFor(OperationTransaction, started, nil)
-			observation.Outcome = OutcomeAborted
-			safeObserve(ctx, options.Observer, observation)
-		default:
-			safeObserve(ctx, options.Observer, observationFor(OperationTransaction, started, err))
-		}
-	}()
+	if begin == nil {
+		return ErrNilBegin
+	}
 
-	err = runInTransaction(
-		ctx,
-		func(ctx context.Context) (pgx.Tx, error) {
-			return beginner.BeginTx(ctx, options.TxOptions)
-		},
-		valueOrDefault(options.CleanupTimeout, DefaultTransactionCleanupTimeout),
-		"transaction",
-		finish,
-		fn,
-	)
-	completed = true
-
-	return err
+	return runTransaction(ctx, begin, options, OperationTransaction, fn)
 }
 
 // RunSavepoint executes fn in an observed pgx pseudo-nested transaction with
@@ -175,49 +187,49 @@ func RunSavepoint(
 	parent pgx.Tx,
 	options SavepointOptions,
 	fn func(context.Context, pgx.Tx) error,
-) (err error) {
+) error {
 	if fn == nil {
 		return ErrNilTransactionCallback
 	}
+	return runTransaction(ctx, parent.Begin, BeginOptions{CleanupTimeout: options.CleanupTimeout, Observer: options.Observer}, OperationSavepoint, fn)
+}
 
+func runTransaction(
+	ctx context.Context,
+	begin func(context.Context) (pgx.Tx, error),
+	options BeginOptions,
+	operation Operation,
+	fn func(context.Context, pgx.Tx) error,
+) (err error) {
 	started := time.Now()
 	completed := false
 	defer func() {
 		panicValue := recover()
 		switch {
 		case panicValue != nil:
-			observation := observationFor(OperationSavepoint, started, nil)
+			observation := observationFor(operation, started, nil)
 			observation.Outcome = OutcomePanic
 			safeObserve(ctx, options.Observer, observation)
 			panic(panicValue)
 		case !completed:
-			observation := observationFor(OperationSavepoint, started, nil)
+			observation := observationFor(operation, started, nil)
 			observation.Outcome = OutcomeAborted
 			safeObserve(ctx, options.Observer, observation)
 		default:
-			safeObserve(ctx, options.Observer, observationFor(OperationSavepoint, started, err))
+			safeObserve(ctx, options.Observer, observationFor(operation, started, err))
 		}
 	}()
 
-	err = runInTransaction(
-		ctx,
-		parent.Begin,
-		valueOrDefault(options.CleanupTimeout, DefaultTransactionCleanupTimeout),
-		"savepoint",
-		commitOnSuccess,
-		fn,
-	)
+	err = runInTransaction(ctx, begin, options, operation, fn)
 	completed = true
-
 	return err
 }
 
 func runInTransaction(
 	ctx context.Context,
 	begin func(context.Context) (pgx.Tx, error),
-	cleanupTimeout time.Duration,
-	operation string,
-	finish transactionFinish,
+	options BeginOptions,
+	operation Operation,
 	fn func(context.Context, pgx.Tx) error,
 ) error {
 	tx, err := begin(ctx)
@@ -225,8 +237,12 @@ func runInTransaction(
 		return fmt.Errorf("postgres: begin %s: %w", operation, err)
 	}
 
-	policy := txscope.Policy{CleanupTimeout: cleanupTimeout, RollbackError: ClassifyRollbackError}
-	if finish == commitOnSuccess {
+	policy := txscope.Policy{
+		CleanupTimeout:  valueOrDefault(options.CleanupTimeout, DefaultTransactionCleanupTimeout),
+		CleanupDeadline: options.CleanupDeadline,
+		RollbackError:   ClassifyRollbackError,
+	}
+	if !options.RollbackOnly {
 		policy.Commit = func(ctx context.Context) error {
 			if err := tx.Commit(ctx); err != nil {
 				return fmt.Errorf("postgres: commit %s: %w", operation, err)
