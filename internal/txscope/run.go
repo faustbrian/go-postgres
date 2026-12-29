@@ -11,7 +11,8 @@ import (
 
 // Policy specifies how the owner finishes successful work and reports cleanup.
 type Policy struct {
-	CleanupTimeout time.Duration
+	CleanupTimeout  time.Duration
+	CleanupDeadline time.Time
 	// Commit is nil for rollback-only work. Any returned commit result is terminal.
 	Commit func(context.Context) error
 	// RollbackError maps a non-nil driver error to this owner's diagnostic.
@@ -55,7 +56,11 @@ func rollbackAfterFailure(ctx context.Context, tx pgx.Tx, policy Policy) (err er
 }
 
 func rollback(ctx context.Context, tx pgx.Tx, policy Policy) error {
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), policy.CleanupTimeout)
+	deadline := time.Now().Add(policy.CleanupTimeout)
+	if !policy.CleanupDeadline.IsZero() && policy.CleanupDeadline.Before(deadline) {
+		deadline = policy.CleanupDeadline
+	}
+	cleanup, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 	if err := tx.Rollback(cleanup); err != nil {
 		return policy.RollbackError(err)

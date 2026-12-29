@@ -51,6 +51,28 @@ PostgreSQL. Use `IsSerializationFailure`, `IsDeadlock`, and `IsRetryable` to
 drive an application-owned retry around a closure proven to contain only safe
 effects.
 
+## Default transactions and nested lookups
+
+Use `RunWithBegin` when the database exposes `Begin(ctx)`, or when cleanup
+must finish within a separate work budget. Pass the method value itself:
+`pool.Begin`, `conn.Begin`, or `parent.Begin`. The last form starts a child
+savepoint. Only the child is finalized. Releasing it does not commit its
+parent. For explicit isolation or access modes, use `RunTransaction` or
+`RunRollbackOnly` with native transaction options.
+
+`BeginOptions{}` commits successful work. Set `RollbackOnly: true` to
+discard it, even when the callback succeeds. A rollback failure after a
+successful callback returns a `*RollbackError`; after a failed callback
+both errors remain available. No error triggers a retry.
+
+A query can have a short deadline and still need time to return a connection.
+Set `CleanupDeadline` to the absolute limit for that work, not the earlier
+query deadline. The rollback budget starts when cleanup starts and ends at
+the earlier of this limit and `CleanupTimeout` (five seconds by default).
+The zero timestamp adds no limit. An expired deadline stays expired.
+Neither option changes when the body or commit must finish. The deadline
+is cooperative: a driver that ignores cancellation can still block.
+
 If you own a transaction across several calls, pass the result of
 `tx.Rollback(ctx)` to `ClassifyRollbackError` before joining it with a read
 error. A closed transaction alone adds no failure, but a closed transaction
