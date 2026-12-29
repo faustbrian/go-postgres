@@ -5,6 +5,10 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
+No unreleased changes.
+
+## [3.7.0] - 2026-12-29
+
 ### Added
 
 - `ClassifyRollbackError` lets callers that own a transaction across
@@ -396,7 +400,8 @@ The following initial scope is included in `v1.0.1`.
 - exact production coverage, race, leak, fuzz, benchmark, safety, lint,
   vulnerability, documentation, compatibility, and release automation
 
-[Unreleased]: https://github.com/faustbrian/go-postgres/compare/v3.6.0...HEAD
+[Unreleased]: https://github.com/faustbrian/go-postgres/compare/v3.7.0...HEAD
+[3.7.0]: https://github.com/faustbrian/go-postgres/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/faustbrian/go-postgres/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/faustbrian/go-postgres/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/faustbrian/go-postgres/compare/v3.3.1...v3.4.0
