@@ -103,6 +103,26 @@ func TestRunRollbackOnlyDetachesCleanupAfterSuccessfulCallback(t *testing.T) {
 	}
 }
 
+func TestClassifyRollbackErrorForOwnedTransactions(t *testing.T) {
+	t.Parallel()
+
+	for _, closed := range []error{nil, pgx.ErrTxClosed, fmt.Errorf("rollback: %w", pgx.ErrTxClosed)} {
+		if err := ClassifyRollbackError(closed); err != nil {
+			t.Fatalf("benign rollback: %v", err)
+		}
+	}
+
+	other := errors.New("connection failed")
+	both := errors.Join(pgx.ErrTxClosed, other)
+	for _, cause := range []error{other, both, fmt.Errorf("rollback: %w", both)} {
+		err := ClassifyRollbackError(cause)
+		failure, ok := errors.AsType[*RollbackError](err)
+		if !ok || failure.Cause != cause || !errors.Is(err, other) {
+			t.Fatalf("lost rollback failure: %v", err)
+		}
+	}
+}
+
 func TestRunRollbackOnlyRetainsIndependentCleanupFailure(t *testing.T) {
 	t.Parallel()
 	independent := errors.New("cleanup failed")

@@ -5,7 +5,11 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
-No unreleased changes.
+### Added
+
+- `ClassifyRollbackError` lets callers that own a transaction across
+  several reads apply the same rollback policy as the transaction runners.
+  A closed transaction does not hide a second failure returned with it.
 
 ## [3.6.0] - 2026-12-29
 

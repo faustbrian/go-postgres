@@ -225,7 +225,7 @@ func runInTransaction(
 		return fmt.Errorf("postgres: begin %s: %w", operation, err)
 	}
 
-	policy := txscope.Policy{CleanupTimeout: cleanupTimeout, RollbackError: classifyRollbackError}
+	policy := txscope.Policy{CleanupTimeout: cleanupTimeout, RollbackError: ClassifyRollbackError}
 	if finish == commitOnSuccess {
 		policy.Commit = func(ctx context.Context) error {
 			if err := tx.Commit(ctx); err != nil {
@@ -237,7 +237,18 @@ func runInTransaction(
 	return txscope.Run(ctx, tx, policy, fn)
 }
 
-func classifyRollbackError(err error) error {
+// ClassifyRollbackError applies the transaction runner's policy to the
+// result of a caller-owned pgx rollback. It returns nil for success or an
+// isolated pgx.ErrTxClosed, including a single-cause wrapper. A joined
+// failure remains a *RollbackError with the original error as its cause.
+//
+// Pass only the direct rollback result, not a joined operation and cleanup
+// error. The caller still owns the cleanup context and the connection.
+func ClassifyRollbackError(err error) error {
+	if err == nil {
+		return nil
+	}
+
 	// Match a wrapped closed transaction, but keep a compound failure
 	// intact: ErrTxClosed in one branch says nothing about its siblings.
 	var multiple interface{ Unwrap() []error }

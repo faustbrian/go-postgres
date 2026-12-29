@@ -51,6 +51,12 @@ PostgreSQL. Use `IsSerializationFailure`, `IsDeadlock`, and `IsRetryable` to
 drive an application-owned retry around a closure proven to contain only safe
 effects.
 
+If you own a transaction across several calls, pass the result of
+`tx.Rollback(ctx)` to `ClassifyRollbackError` before joining it with a read
+error. A closed transaction alone adds no failure, but a closed transaction
+joined with a connection failure does. The owner still sets the cleanup
+deadline and releases the connection.
+
 ## Roll back a successful callback
 
 Use `RunRollbackOnly` when successful work must end with rollback rather
