@@ -51,6 +51,37 @@ PostgreSQL. Use `IsSerializationFailure`, `IsDeadlock`, and `IsRetryable` to
 drive an application-owned retry around a closure proven to contain only safe
 effects.
 
+## Roll back a successful callback
+
+Use `RunRollbackOnly` when successful work must end with rollback rather
+than commit. It uses the same native options and observer as `RunTransaction`.
+It never calls `Commit`, so pgx's `CommitQuery` does not run. Set read-only
+mode separately if the database should also restrict writes.
+
+```go
+options := postgres.TransactionOptions{
+	TxOptions: pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly},
+	CleanupTimeout: 2 * time.Second,
+}
+var count int64
+err := postgres.RunRollbackOnly(ctx, pool.Raw(), options, func(ctx context.Context, tx pgx.Tx) error {
+	return tx.QueryRow(ctx, "SELECT count(*) FROM jobs").Scan(&count)
+})
+if err != nil {
+	return err // Do not publish count when cleanup failed.
+}
+```
+
+After a nil callback result, a rollback failure returns a standalone
+`*postgres.RollbackError`. If the callback also fails, inspect the two
+causes as above. The transaction observation includes cleanup: failure is
+an error, not a successful commit. A cleanup panic after a successful
+callback propagates. The callback still borrows the transaction; an
+already closed handle does not prove that its changes were discarded.
+Rollback cannot undo sequence increments or external effects.
+
+## Savepoints
+
 `RunSavepoint` calls `pgx.Tx.Begin`, which creates a pseudo-nested transaction
 using `SAVEPOINT`, `RELEASE SAVEPOINT`, and `ROLLBACK TO SAVEPOINT`.
 `SavepointOptions` adds bounded cleanup and observation without changing those

@@ -574,6 +574,45 @@ func (tracer panicQueryTracer) TraceQueryStart(
 
 func (panicQueryTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+func TestRollbackOnlyDiscardsSuccessfulSnapshotAgainstPostgreSQL(t *testing.T) {
+	pool := integrationPool(t, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	conn, err := pool.Raw().Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	// PostgreSQL permits writes to a session-local temporary table even in a
+	// read-only transaction. Committing the successful callback would retain 42.
+	if _, err = conn.Exec(ctx, "CREATE TEMP TABLE snapshot_probe (id integer)"); err != nil {
+		t.Fatal(err)
+	}
+	err = postgres.RunRollbackOnly(ctx, conn, postgres.TransactionOptions{
+		TxOptions: pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly},
+	}, func(ctx context.Context, tx pgx.Tx) error {
+		var isolation, readOnly string
+		if err := tx.QueryRow(ctx, "SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')").Scan(&isolation, &readOnly); err != nil {
+			return err
+		}
+		if isolation != "repeatable read" || readOnly != "on" {
+			return fmt.Errorf("transaction settings: %q, %q", isolation, readOnly)
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO snapshot_probe VALUES (42)")
+		return err
+	})
+	if err != nil {
+		t.Fatalf("RunRollbackOnly: %v", err)
+	}
+	var count int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM snapshot_probe").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 || conn.Conn().PgConn().TxStatus() != 'I' {
+		t.Fatalf("after rollback: rows %d, status %c", count, conn.Conn().PgConn().TxStatus())
+	}
+}
+
 func TestTransactionCleanupAndSavepointsAgainstPostgreSQL(t *testing.T) {
 	pool := integrationPool(t, 4)
 	ctx := context.Background()
