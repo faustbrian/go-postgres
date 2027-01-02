@@ -2,7 +2,7 @@
 
 [Documentation index](README.md) · [Repository entry](../README.md)
 
-`postgres` does not add a query layer: read rows with pgx through `pool.Raw()`
+Read rows with pgx through `pool`
 or the `pgx.Tx` that `RunTransaction` passes to its callback. pgx maps result
 columns onto struct fields by name.
 
@@ -14,7 +14,7 @@ type User struct {
 }
 
 func listUsers(ctx context.Context, pool *postgres.Pool) ([]User, error) {
-	rows, err := pool.Raw().Query(ctx,
+	rows, err := pool.Query(ctx,
 		`SELECT id, email, created_at FROM users ORDER BY id LIMIT $1`, 100)
 	if err != nil {
 		return nil, err
@@ -36,7 +36,7 @@ without a column, `pgx.RowToAddrOfStructByName` for `[]*User`, and
 
 ```go
 func findUser(ctx context.Context, pool *postgres.Pool, email string) (User, bool, error) {
-	rows, err := pool.Raw().Query(ctx,
+	rows, err := pool.Query(ctx,
 		`SELECT id, email, created_at FROM users WHERE email = $1`, email)
 	if err != nil {
 		return User{}, false, err

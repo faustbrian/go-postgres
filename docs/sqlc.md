@@ -3,14 +3,15 @@
 [Documentation index](README.md) · [Repository entry](../README.md)
 
 Generated pgx/v5 code usually exposes a `DBTX` interface and
-`Queries.WithTx(pgx.Tx)`. `Pool.Raw()` satisfies generated query methods, and
-the transaction callback receives the exact native `pgx.Tx` expected by
-`WithTx`.
+`Queries.WithTx(pgx.Tx)`. Pass `*postgres.Pool` to DBTX interfaces that need
+`Exec`, `Query` and `QueryRow`. The transaction callback receives a
+`pgx.Tx` for `WithTx`. Generators requiring additional native operations
+such as batches still need a native handle.
 
 ```go
-queries := db.New(pool.Raw())
+queries := db.New(pool)
 
-err := postgres.RunTransaction(ctx, pool.Raw(), postgres.TransactionOptions{},
+err := postgres.RunTransaction(ctx, pool, postgres.TransactionOptions{},
     func(ctx context.Context, tx pgx.Tx) error {
         qtx := queries.WithTx(tx)
         account, err := qtx.LockAccount(ctx, accountID)

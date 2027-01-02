@@ -28,7 +28,9 @@ stability and behavior of each public surface.
 ## Pool and health
 
 - `Connect` returns `*Pool`; lazy startup is the default.
-- `Raw` returns the exact native `*pgxpool.Pool`.
+- `Exec`, `Query`, `QueryRow` and `BeginTx` use `Acquire` for admission, then
+  pass the original context to pgx. See [connection ownership](pool-and-lifecycle.md#timeouts).
+- `Raw` returns the exact native `*pgxpool.Pool` without these admission checks.
 - `Acquire`, `Ping`, and `Shutdown` honor the earlier caller or configured
   deadline. `Shutdown` closes admission once, lets callers wait independently,
   and may return while shared native shutdown continues.

@@ -30,7 +30,7 @@ those primitives.
 | metric export availability and retention | application observability stack |
 
 There is no global pool. Construct dependencies at process startup and inject
-`pool.Raw()`, a narrow application interface, or generated `sqlc.Queries`.
+`pool` through a narrow application interface or generated `sqlc.Queries`.
 Configuration hooks intentionally expose native pgx so this package never has
 to mirror every upstream extension point.
 

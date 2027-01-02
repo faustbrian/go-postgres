@@ -237,6 +237,14 @@ func runInTransaction(
 		return fmt.Errorf("postgres: begin %s: %w", operation, err)
 	}
 
+	// The runner owns rollback if a tracer panics after PostgreSQL commits.
+	// Keep the lease until that cleanup finishes, even if the session already
+	// appears idle. Otherwise ROLLBACK can hit a new borrower's transaction.
+	if lease, ok := tx.(*leasedTx); ok && lease.conn != nil {
+		lease.managed = true
+		defer lease.release(ctx)
+	}
+
 	policy := txscope.Policy{
 		CleanupTimeout:  valueOrDefault(options.CleanupTimeout, DefaultTransactionCleanupTimeout),
 		CleanupDeadline: options.CleanupDeadline,

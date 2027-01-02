@@ -61,7 +61,7 @@ if err != nil {
 }
 defer pool.Shutdown(context.Background())
 
-err = postgres.RunTransaction(ctx, pool.Raw(), postgres.TransactionOptions{
+err = postgres.RunTransaction(ctx, pool, postgres.TransactionOptions{
 	TxOptions: pgx.TxOptions{IsoLevel: pgx.Serializable},
 }, func(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, "INSERT INTO jobs (name) VALUES ($1)", "reindex")
@@ -73,9 +73,11 @@ err = postgres.RunTransaction(ctx, pool.Raw(), postgres.TransactionOptions{
 field at its default; set fields on the result to tune it.
 
 `Connect` defaults to lazy startup without proactive minimum connections.
-This example explicitly requests a bounded ping. `Pool.Raw()` returns the exact
-`*pgxpool.Pool`, so generated `sqlc` code and all native pgx operations remain
-available. [Reading rows into structs](docs/reading-rows.md) shows
+This example explicitly requests a bounded ping. Pass `pool` directly to
+`RunTransaction` and generated [sqlc](docs/sqlc.md) queries so connection
+acquisition honors `AcquireTimeout`. SQL still uses the caller's context.
+Use `pool.Raw()` only for APIs that need native `*pgxpool.Pool` features;
+it bypasses those admission checks. [Reading rows into structs](docs/reading-rows.md) shows
 `pgx.CollectRows` with `pgx.RowToStructByName` and how to detect no rows, and
 `pool.SQLDB()` gives libraries that take a `*sql.DB` a handle owned by the
 pool; [migrations](docs/migrations.md) pass `pool.Raw()` to go-migrations v5.
