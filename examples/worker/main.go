@@ -42,7 +42,7 @@ func main() {
 			}
 			return
 		case <-ticker.C:
-			err := postgres.RunTransaction(ctx, pool.Raw(), postgres.TransactionOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+			err := postgres.RunTransaction(ctx, pool, postgres.TransactionOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, `
 					UPDATE jobs
 					SET claimed_at = now()

@@ -42,8 +42,8 @@ func main() {
 	}
 	defer func() { _ = pool.Shutdown(context.Background()) }()
 
-	generated := &queries{db: pool.Raw()}
-	err = postgres.RunTransaction(ctx, pool.Raw(), postgres.TransactionOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+	generated := &queries{db: pool}
+	err = postgres.RunTransaction(ctx, pool, postgres.TransactionOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 		value, err := generated.WithTx(tx).CurrentTime(ctx)
 		if err == nil {
 			fmt.Println(value.UTC())

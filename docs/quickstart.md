@@ -48,17 +48,17 @@ the native pool. The example explicitly requests a startup ping. The default
 `StartupLazy` requires zero final minima and performs no proactive connection.
 See [resolver ownership and migration](migration.md#v1-to-v2-safe-configuration).
 
-Use native pgx methods through `pool.Raw()`:
+Pass the pool directly to keep the configured acquisition timeout:
 
 ```go
 var count int
-err := pool.Raw().QueryRow(ctx, "SELECT count(*) FROM jobs").Scan(&count)
+err := pool.QueryRow(ctx, "SELECT count(*) FROM jobs").Scan(&count)
 ```
 
 Use the transaction runner when cleanup and error composition matter:
 
 ```go
-err := postgres.RunTransaction(ctx, pool.Raw(), postgres.TransactionOptions{},
+err := postgres.RunTransaction(ctx, pool, postgres.TransactionOptions{},
     func(ctx context.Context, tx pgx.Tx) error {
         _, err := tx.Exec(ctx, "UPDATE jobs SET claimed_at = now() WHERE id = $1", id)
         return err

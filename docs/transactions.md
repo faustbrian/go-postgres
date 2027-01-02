@@ -2,7 +2,7 @@
 
 [Documentation index](README.md) · [Repository entry](../README.md)
 
-`RunTransaction` accepts any native pgx `BeginTx` implementation and embeds
+`RunTransaction` accepts a `*postgres.Pool` or any native pgx `BeginTx` implementation and embeds
 `pgx.TxOptions`, including isolation, access mode, and deferrability.
 
 | Dimension | Native pgx values | PostgreSQL behavior |
@@ -32,7 +32,16 @@ A panic from cleanup cannot replace a callback error or panic, or convert
 `runtime.Goexit` into a different panic. Returned callback errors continue to
 join ordinary rollback errors so both remain inspectable. A panic raised by
 trusted native code during commit or savepoint release also triggers bounded
-rollback before the original panic propagates.
+rollback before the original panic propagates. With `*postgres.Pool`, the
+runner keeps the connection through that attempt even if PostgreSQL already
+acknowledged COMMIT before a trace hook panicked. Cleanup cannot undo a
+successful commit. Do not retry on the assumption that the work rolled back.
+
+For a standalone `pool.BeginTx`, calling Commit or Rollback ends the lease,
+including when a native callback panics. A later finalization call returns
+`pgx.ErrTxClosed` without issuing SQL on a returned connection. If native commit
+or rollback panics, the pool retires the physical session instead of lending
+it to a new caller. This does not change the transaction's outcome.
 
 Use `errors.AsType` with `*postgres.RollbackError` to inspect the cleanup
 failure separately from the callback. Its cause may include database details.
@@ -55,7 +64,7 @@ effects.
 
 Use `RunWithBegin` when the database exposes `Begin(ctx)`, or when cleanup
 must finish within a separate work budget. Pass the method value itself:
-`pool.Begin`, `conn.Begin`, or `parent.Begin`. The last form starts a child
+`conn.Begin` or `parent.Begin`. The last form starts a child
 savepoint. Only the child is finalized. Releasing it does not commit its
 parent. For explicit isolation or access modes, use `RunTransaction` or
 `RunRollbackOnly` with native transaction options.
@@ -92,7 +101,7 @@ options := postgres.TransactionOptions{
 	CleanupTimeout: 2 * time.Second,
 }
 var count int64
-err := postgres.RunRollbackOnly(ctx, pool.Raw(), options, func(ctx context.Context, tx pgx.Tx) error {
+err := postgres.RunRollbackOnly(ctx, pool, options, func(ctx context.Context, tx pgx.Tx) error {
 	return tx.QueryRow(ctx, "SELECT count(*) FROM jobs").Scan(&count)
 })
 if err != nil {

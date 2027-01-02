@@ -5,7 +5,12 @@ Versioning and keeps an Unreleased section until a release is tagged.
 
 ## [Unreleased]
 
-No unreleased changes.
+### Added
+
+- `Pool.Exec`, `Query`, `QueryRow` and `BeginTx` apply the pool's acquisition
+  timeout and shutdown checks without shortening the caller's SQL budget.
+  Pass the pool instead of `pool.Raw()` to generated queries and transaction
+  runners to opt in. Native operations through `Raw()` are unchanged.
 
 ## [3.8.0] - 2026-12-29
 

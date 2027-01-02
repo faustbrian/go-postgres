@@ -101,8 +101,9 @@ DSN-based Connect callers require explicit resolution.
 1. Keep existing SQL and generated queries unchanged.
 2. Translate pool sizes, lifetimes, and hooks into `Config`; compare every old
    default because this module deliberately uses finite explicit values.
-3. Replace pool construction with `Connect` and pass `pool.Raw()` to existing
-   code.
+3. Replace pool construction with `Connect`. Pass `pool` to query interfaces
+   and transaction runners to bound connection waits. Keep `pool.Raw()` for
+   native-only APIs such as migrations, which own separate budgets.
 4. Replace manual begin/defer rollback patterns with `RunTransaction` where its
    exactly-once callback contract fits.
 5. Replace string matching with `Classify` and SQLSTATE predicates.

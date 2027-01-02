@@ -49,6 +49,18 @@ deadlines earlier than these values win. `PingTimeout` applies to startup and
 readiness. Query deadlines remain caller-owned and must be applied to every
 request or job context.
 
+Pass `pool` directly to generated queries and transaction runners. Its
+`Exec`, `Query`, `QueryRow` and `BeginTx` all enter through `Acquire`, so
+a busy pool can return `ErrAcquireTimeout` while the caller still has time.
+The acquire observer measures the wait, not SQL execution. Calls through
+`Raw()` bypass this policy.
+
+`Exec` returns its connection on exit. Close `Query` rows or consume them to
+completion and check `Err`. Always scan a `QueryRow` result, even if the request
+ended. A successful `BeginTx` holds the connection until commit or rollback,
+not just until a savepoint ends. A canceled context alone does not finalize
+a transaction. Do not retain native connections borrowed from rows or transactions.
+
 ## Startup
 
 Use `Connect(ctx, config)` for resource acquisition. A nil context returns
